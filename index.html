@@ -78,6 +78,8 @@ main{padding:0 12px 90px}
 .set label{display:flex;gap:8px;align-items:center}
 input:not([type=checkbox]),select{background:var(--ink);border:1px solid var(--line);border-radius:6px;padding:7px 9px}
 input[type=checkbox]{width:18px;height:18px}
+input.dup{border-color:var(--rec)!important;box-shadow:0 0 0 1px var(--rec)}
+select:disabled{opacity:.5;cursor:not-allowed}
 table{width:100%;border-collapse:collapse;background:var(--panel);border-radius:10px;overflow:hidden}
 th{background:var(--card);color:var(--mut);font-size:12px;letter-spacing:.06em;text-transform:uppercase;padding:9px;text-align:left}
 td{padding:6px 8px}
@@ -140,6 +142,7 @@ td.n::before{counter-increment:r;content:"UNIT " counter(r);font-weight:700;font
     <button class="btn" id="add">+ Add unit</button>
     <button class="btn" id="save">Save &amp; apply</button>
     <span class="mut" id="saveNote"></span>
+    <span class="mut">Leave an IP blank to park a unit (it is set to Off). Each IP can be used once; repeats are cleared on Save &amp; apply.</span>
   </div>
 </main>
 <div id="toast"></div>
@@ -203,7 +206,7 @@ function buildGrid(){
       <div class="mid"><div class="nm" data-f="nm"></div><div class="st" data-f="st"></div></div>
       <button class="rec" title="Record">●</button><button class="stp" title="Stop">■</button></div>
       <div class="foot"><span class="pill" data-f="clip"></span><span class="pill ip" data-f="ip"></span></div>`;
-    $('[data-f=nm]',el).textContent=d.name;$('[data-f=ip]',el).textContent=d.ip;
+    $('[data-f=nm]',el).textContent=d.name;$('[data-f=ip]',el).textContent=d.ip||'no IP';
     $('input',el).checked=sel.has(d.name)&&d.enabled;
     $('input',el).disabled=!d.enabled;
     $('input',el).onchange=e=>{if(!d.enabled){e.target.checked=false;sel.delete(d.name);return}e.target.checked?sel.add(d.name):sel.delete(d.name);updateCard(d.name);count()};
@@ -242,7 +245,7 @@ $('#allStop').onclick=()=>{const enabled=devs.filter(d=>d.enabled);if(!enabled.l
 
 function addRow(d={}){
   const tr=document.createElement('tr');
-  tr.innerHTML=`<td class="n"></td><td><input data-k="name"></td><td><input data-k="ip"></td>
+  tr.innerHTML=`<td class="n"></td><td><input data-k="name"></td><td><input data-k="ip" placeholder="blank = off"></td>
     <td><input data-k="port" type="number" min="1" max="65535"></td>
     <td><input data-k="password" type="password" autocomplete="new-password"></td>
     <td><select data-k="mode"><option value="enabled">Control</option><option value="monitor">Monitor only</option><option value="off">Off</option></select></td><td><button class="x" title="Remove">✕</button></td>`;
@@ -263,7 +266,28 @@ function buildSettings(){
 }
 for(let i=1;i<=MAX;i++)$('#count').add(new Option(i+(i>1?' units':' unit'),i));
 const nextName=()=>{const used=new Set($$('#rows [data-k=name]').map(i=>i.value.trim().toLowerCase()));let i=1;while(used.has('kp'+i))i++;return'KP'+i};
+const ipKey=(ip,port)=>ip.trim().replace(/^\[|\]$/g,'').toLowerCase()+':'+(+port||80);
+const rowName=tr=>$('[data-k=name]',tr).value.trim()||'(unnamed)';
+// Rows whose IP:port repeats an earlier row. The first row using an IP keeps it.
+function findDups(){
+  const seen=new Map(),dups=[];
+  $$('#rows tr').forEach(tr=>{
+    const ip=$('[data-k=ip]',tr).value.trim();if(!ip)return;
+    const k=ipKey(ip,$('[data-k=port]',tr).value);
+    if(seen.has(k))dups.push({tr,first:seen.get(k),ip});else seen.set(k,tr)});
+  return dups}
+// Live feedback: blank IP forces Off; repeated IP is outlined red.
+function markRows(){
+  $$('#rows tr').forEach(tr=>{
+    const ipEl=$('[data-k=ip]',tr),m=$('[data-k=mode]',tr),blank=!ipEl.value.trim();
+    if(blank){if(!m.disabled&&m.value!=='off')tr.dataset.prev=m.value;m.value='off';m.disabled=true;m.title='No IP address: unit is Off'}
+    else if(m.disabled){m.disabled=false;m.title='';m.value=tr.dataset.prev||'enabled'}
+    ipEl.classList.remove('dup');ipEl.title=''});
+  findDups().forEach(({tr,first,ip})=>{const e=$('[data-k=ip]',tr);e.classList.add('dup');
+    e.title=`Same IP as ${rowName(first)} (${ip}). It will be cleared and this unit set to Off on Save & apply.`})}
+$('#rows').addEventListener('input',markRows);
 function syncCount(){
+  markRows();
   const n=$$('#rows tr').length,c=$('#count');
   if(n&&![...c.options].some(o=>+o.value===n))c.add(new Option(n+' units',n));
   c.value=n;c.disabled=!cfg.editable;$('#add').disabled=!cfg.editable||n>=MAX;
@@ -276,16 +300,26 @@ $('#count').onchange=e=>{
 };
 $('#add').onclick=()=>{if($$('#rows tr').length>=MAX)return toast('Maximum is '+MAX+' units',true);addRow({name:nextName()});syncCount()};
 async function saveConfig(){
-  const devices=$$('#rows tr').map(tr=>{const v=k=>$(`[data-k=${k}]`,tr);
+  const rows=$$('#rows tr');
+  const devices=rows.map(tr=>{const v=k=>$(`[data-k=${k}]`,tr);
     return{name:v('name').value.trim(),ip:v('ip').value.trim(),port:+v('port').value||80,enabled:v('mode').value==='enabled',monitor:v('mode').value==='monitor',password:v('password').value,orig:tr.dataset.orig||undefined}});
   const names=devices.map(d=>d.name.toLowerCase());
   if(!devices.length||devices.length>MAX)return toast('Use between 1 and '+MAX+' units',true);
   if(devices.some(d=>!d.name)||new Set(names).size!==names.length)return toast('Every unit needs a unique name',true);
-  const badIp=devices.find(d=>!d.ip||/[\s\/@?#]/.test(d.ip)),badPort=devices.find(d=>!Number.isInteger(d.port)||d.port<1||d.port>65535);
-  if(badIp)return toast(badIp.name+': enter a plain IP address or hostname (no http://, slashes or port)',true);
+  const badIp=devices.find(d=>d.ip&&/[\s\/@?#]/.test(d.ip)),badPort=devices.find(d=>!Number.isInteger(d.port)||d.port<1||d.port>65535);
+  if(badIp)return toast(badIp.name+': enter a plain IP address or hostname (no http://, slashes or port), or leave it blank',true);
   if(badPort)return toast(badPort.name+': port must be 1-65535',true);
+  // Same IP on more than one unit: report it, but let the user carry on. Later repeats are blanked and set to Off.
+  const dups=findDups();
+  if(dups.length){
+    const lines=dups.map(x=>`  \u2022 ${rowName(x.tr)} uses ${x.ip}, already used by ${rowName(x.first)}`).join('\n');
+    if(!confirm(`Duplicate IP address:\n\n${lines}\n\nEach IP can belong to only one unit. If you continue, the IP is cleared on the repeated unit(s) and they are set to Off.\n\nSave anyway?`)){
+      $('[data-k=ip]',dups[0].tr).focus();return}
+    dups.forEach(x=>{const i=rows.indexOf(x.tr);devices[i].ip='';$('[data-k=ip]',x.tr).value=''});
+  }
+  devices.forEach(d=>{if(!d.ip){d.enabled=false;d.monitor=false}});   // no IP = Off
   try{await api('/api/config',{method:'PUT',body:JSON.stringify({devices,interval:+$('#poll').value})});
-    showTab('control');toast('Saved — units reloaded');await loadAll()}
+    showTab('control');toast(dups.length?`Saved — ${dups.length} duplicate IP${dups.length>1?'s':''} cleared, unit${dups.length>1?'s':''} set to Off`:'Saved — units reloaded');await loadAll()}
   catch(e){toast(e.message,true)}
 }
 $('#save').onclick=$('#saveTop').onclick=saveConfig;

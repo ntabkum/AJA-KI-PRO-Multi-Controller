@@ -223,16 +223,18 @@ class KiPro:
                  password: Optional[str] = None, enabled: bool = True, monitor: bool = False):
         if not isinstance(name, str) or not _NAME_RE.match(name):
             raise ValueError(f"invalid unit name {name!r} (1-40 characters, no control characters or <>\"'&)")
-        if not valid_host(ip):
+        ip = ip.strip() if isinstance(ip, str) else ip
+        if ip != "" and not valid_host(ip):          # a blank IP is allowed: the unit is parked (Off)
             raise ValueError(f"{name}: invalid IP address or hostname {ip!r}")
         if isinstance(port, bool) or not isinstance(port, (int, str)) or not 1 <= int(port) <= 65535:
             raise ValueError(f"{name}: port must be 1-65535")
         timeout = float(timeout)
         if not (math.isfinite(timeout) and 0.2 <= timeout <= 30):
             raise ValueError(f"{name}: timeout must be between 0.2 and 30 seconds")
-        self.enabled = enabled is not False and enabled not in (0, "false", "False")
+        # A unit with no IP address can never be contacted, so it is always Off (never enabled / monitored).
+        self.enabled = ip != "" and enabled is not False and enabled not in (0, "false", "False")
         # monitor-only: polled and shown, but never sent a command (only meaningful when not enabled)
-        self.monitor = monitor is True and not self.enabled
+        self.monitor = monitor is True and not self.enabled and ip != ""
         self.name, self.ip, self.port, self.timeout = name, ip.strip("[]"), int(port), timeout
         self.password = password if isinstance(password, str) and password else None
         self.lock = threading.RLock()          # serialises commands to this unit
@@ -613,6 +615,16 @@ class Fleet:
                 raise ConfigError(f"duplicate device name '{d.name}'")
             self._devices[d.name] = d
             self._by_key[d.name.lower()] = d
+        # The same IP:port on two units is a mistake. The first unit keeps it; later ones are switched
+        # Off so two cards can never drive one machine. (The web UI clears their IP on Save & apply.)
+        seen: Dict[Tuple[str, int], str] = {}
+        for d in devices:
+            if not d.ip:
+                continue
+            first = seen.setdefault((d.ip.lower(), d.port), d.name)
+            if first != d.name:
+                log.warning("%s repeats the IP address of %s (%s) - switched Off", d.name, first, d.ip)
+                d.enabled = d.monitor = False
         self.groups: Dict[str, List[str]] = {}
         for g, members in (groups or {}).items():
             bad = [m for m in members if m.lower() not in self._by_key]
@@ -901,6 +913,7 @@ class Fleet:
 log = logging.getLogger("kipro.bridge")
 MAX_BODY = 64 * 1024
 DEFAULT_PORT = 5556
+PORT_TRIES = 20          # how many consecutive ports to try if the requested one is busy
 MAX_CONNECTIONS = 64          # simultaneous HTTP connections (each one costs a thread)
 MAX_EVENT_STREAMS = 16        # simultaneous browser tabs listening for live status
 AUTH_FAIL_LIMIT, AUTH_FAIL_WINDOW = 10, 60.0
@@ -1007,8 +1020,19 @@ class Bridge:
         class Handler(_Handler):
             pass
         Handler.bridge = bridge
-        self._server = _Server((self.host, self.port), Handler)
+        # If the port is taken (e.g. another copy is running), try the next ones: 5556, 5557, 5558, ...
+        wanted, last_exc = self.port, None
+        for port in ([wanted] if wanted == 0 else range(wanted, min(wanted + PORT_TRIES, 65536))):
+            try:
+                self._server = _Server((self.host, port), Handler)
+                break
+            except OSError as exc:
+                last_exc = exc
+        else:
+            raise last_exc
         self.port = self._server.server_address[1]      # real port if 0 was requested
+        if wanted and self.port != wanted:
+            print(f"Port {wanted} is in use - using {self.port} instead.")
         self.stopping.clear()
         self.fleet.start_polling()
         self._thread = threading.Thread(target=self._server.serve_forever,
@@ -1297,19 +1321,29 @@ class _Handler(BaseHTTPRequestHandler):
         cfg = self.bridge.fleet.to_config()
         old = {d["name"]: d for d in cfg["devices"]}
         new_devs = []
+        seen: Dict[Tuple[str, int], str] = {}
+        blanked: List[str] = []
         renamed: Dict[str, str] = {}
         for i, d in enumerate(devs):
             name, ip, port, enabled = d.get("name"), d.get("ip"), d.get("port", 80), d.get("enabled", True)
             monitor = d.get("monitor", False)
             if not isinstance(name, str) or not _NAME_RE.match(name):
                 raise _HttpError(400, f"unit {i + 1}: name must be 1-40 characters without control characters or <>\"'&")
-            if not valid_host(ip):
-                raise _HttpError(400, f"{name}: IP address must be a plain IP or hostname (no http://, path or port)")
+            if not isinstance(ip, str) or (ip.strip() and not valid_host(ip.strip())):
+                raise _HttpError(400, f"{name}: IP address must be blank or a plain IP or hostname (no http://, path or port)")
             if isinstance(port, bool) or not isinstance(port, int) or not 1 <= port <= 65535:
                 raise _HttpError(400, f"{name}: port must be a whole number from 1 to 65535")
             if not isinstance(enabled, bool) or not isinstance(monitor, bool):
                 raise _HttpError(400, f"{name}: 'enabled' and 'monitor' must be true or false")
-            ip = ip.strip("[]")
+            ip = ip.strip().strip("[]")
+            # Blank IP = parked unit. A repeat of an earlier unit's IP:port is blanked too (first one wins).
+            if ip:
+                first = seen.setdefault((ip.lower(), port), name)
+                if first != name:
+                    ip = ""
+                    blanked.append(name)
+            if not ip:
+                enabled = monitor = False
             # The UI sends 'orig' = the unit's name before editing, so renaming keeps its settings.
             orig = d.get("orig") if isinstance(d.get("orig"), str) else name
             keep = old.get(orig, {})
@@ -1345,7 +1379,7 @@ class _Handler(BaseHTTPRequestHandler):
             raise _HttpError(400, str(exc))
         except OSError as exc:
             raise _HttpError(500, f"could not save the config file: {exc}")
-        self._send_json(200, {"ok": True})
+        self._send_json(200, {"ok": True, "blanked": blanked})
 
     def _mode(self, query: Dict[str, Any]) -> None:
         live = self._read_json().get("live")
@@ -1539,8 +1573,8 @@ def main(argv: Optional[List[str]] = None) -> int:
     try:
         bridge.start()
     except OSError as exc:
-        print(f"error: cannot listen on {args.host}:{args.port}: {exc}\n"
-              "(is another copy already running? use --port to pick a different one)", file=sys.stderr)
+        print(f"error: cannot listen on {args.host}:{args.port}-{args.port + PORT_TRIES - 1}: {exc}\n"
+              "(use --port to pick a different range)", file=sys.stderr)
         return 2
     shown = "127.0.0.1" if args.host in ("0.0.0.0", "", "::") else args.host
     url = f"http://{f'[{shown}]' if ':' in shown else shown}:{bridge.port}/"

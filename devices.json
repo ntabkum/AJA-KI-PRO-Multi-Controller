@@ -28,9 +28,9 @@
     },
     {
       "name": "KP5",
-      "ip": "10.1.32.203",
+      "ip": "",
       "port": 80,
-      "enabled": true
+      "enabled": false
     },
     {
       "name": "KP6",
@@ -64,15 +64,15 @@
     },
     {
       "name": "KP11",
-      "ip": "1.0.0.2",
+      "ip": "1.0.0.3",
       "port": 80,
       "enabled": true
     },
     {
       "name": "KP12",
-      "ip": "1.0.0.3",
+      "ip": "",
       "port": 80,
-      "enabled": true
+      "enabled": false
     },
     {
       "name": "KP13",
