@@ -1,0 +1,336 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>NAVA Multi KI PRO Controller</title>
+<style>
+:root{--accent:#6fb6ff;--bg:#10243a;--panel:#1f3d5c;--card:#2a4d70;--pill:#33597f;--line:#4a79a3;--text:#e8f1fa;--mut:#9db8d1;--rec:#e5322d;--recdim:#6b1d22;--stop:#343c47;--amber:#6f5a12;--ink:#0d1b2b;--sel:#3ddc84;--selglow:#3ddc8499;--recglow:#e5322dbb;--recst:#ff8a85;--play:#2fd573;--playbg:#103d27;--playrow:#1b6b43;--playglow:#2fd57399;--playst:#8dffb9}
+[data-theme=graphite]{--accent:#c3cddb;--bg:#16181c;--panel:#24282e;--card:#2d323a;--pill:#3a404a;--line:#555d6a;--text:#eceff3;--mut:#9aa3af;--amber:#5e4b0e;--ink:#101215}
+[data-theme=midnight]{--accent:#4fc3ff;--bg:#000;--panel:#0b0f14;--card:#141a22;--pill:#1d2630;--line:#2c3a4a;--text:#e6edf3;--mut:#7d8b99;--amber:#4d3d08;--ink:#000;--stop:#252c35}
+[data-theme=teal]{--accent:#5eead4;--bg:#0a2020;--panel:#144040;--card:#1c5252;--pill:#266666;--line:#3f8f8f;--text:#e6f6f4;--mut:#93c2bd;--amber:#6a5410;--ink:#061616;--stop:#2c4a4a}
+[data-theme=daylight]{--accent:#1b66c9;--bg:#e6ecf2;--panel:#fff;--card:#dbe4ee;--pill:#c6d3e1;--line:#8aa0b8;--text:#14202c;--mut:#4d6177;--amber:#f2c94c;--ink:#f3f6f9;--stop:#b4bfcc;--recdim:#f1b3b0;--sel:#0fa24f;--selglow:#0fa24f88;--recglow:#e5322d88;--recst:#c0211c;--play:#12a150;--playbg:#d3f2e0;--playrow:#a9e4c2;--playglow:#12a15088;--playst:#0b6e36}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--text);font:14px/1.3 "Segoe UI",system-ui,sans-serif}
+button,input,select{font:inherit;color:var(--text)}
+.hdr{position:relative;display:flex;align-items:center;gap:14px;padding:12px 20px;background:linear-gradient(100deg,var(--card),var(--panel) 55%,var(--bg));border-bottom:1px solid var(--line);box-shadow:0 6px 22px #0003}
+.hdr::after{content:"";position:absolute;left:0;right:0;bottom:-1px;height:2px;background:linear-gradient(90deg,transparent,var(--accent) 18%,var(--rec) 50%,var(--accent) 82%,transparent);opacity:.85}
+.logo{flex:none;width:44px;height:44px;border-radius:12px;display:grid;place-items:center;background:var(--ink);border:1px solid var(--line);box-shadow:inset 0 0 0 3px var(--panel)}
+.logo svg{width:28px;height:28px;display:block}
+.ttl{display:flex;flex-direction:column;gap:1px;min-width:0}
+.ttl h1{margin:0;font-size:24px;line-height:1.1;font-weight:800;letter-spacing:.06em;text-transform:uppercase;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ttl h1 b{color:var(--accent);font-weight:900;letter-spacing:.14em;margin-right:.35em}
+.ttl small{color:var(--mut);font-size:11px;letter-spacing:.3em;text-transform:uppercase}
+.ver{align-self:flex-start;margin-top:2px;padding:2px 10px;border-radius:999px;border:1px solid var(--accent);color:var(--accent);font:700 12px/1.5 ui-monospace,Consolas,monospace;letter-spacing:.06em;white-space:nowrap}
+.hsp{flex:1}
+.chip{display:inline-flex;align-items:center;gap:8px;padding:6px 14px;border-radius:999px;font-weight:800;font-size:12px;letter-spacing:.12em;text-transform:uppercase;background:var(--amber);border:1px solid #0003;white-space:nowrap}
+.chip i{width:9px;height:9px;border-radius:50%;background:currentColor;box-shadow:0 0 8px currentColor}
+.chip.live{background:var(--recdim);color:var(--recst)}
+.chip.live i{animation:pulse 1.4s ease-in-out infinite}
+@keyframes pulse{50%{opacity:.35}}
+@media(max-width:620px){.hdr{padding:10px 12px;gap:10px}.ttl h1{font-size:15px;letter-spacing:.03em;white-space:normal;line-height:1.15}.ttl small{display:none}.ver{margin-top:0;padding:1px 8px;font-size:11px}.logo{width:36px;height:36px}.chip{padding:4px 10px}}
+.tabs{display:flex;flex-wrap:wrap;justify-content:center;gap:12px;padding:10px}
+#saveTop{border-color:var(--sel)}#exitApp{border-color:var(--rec)}
+.gone{padding:60px 20px;text-align:center;font-size:20px;font-weight:700}
+.tab,.btn{background:var(--panel);border:2px solid transparent;border-radius:8px;padding:10px 22px;font-weight:700;letter-spacing:.03em;cursor:pointer;text-transform:uppercase}
+.tab.on{border-color:var(--text)}
+.btn:hover,.tab:hover{filter:brightness(1.15)}
+.banner{margin:0 12px 10px;padding:10px;border-radius:8px;background:var(--amber);text-align:center;font-weight:700;border:1px solid #0003}
+.banner[hidden]{display:none}
+main{padding:0 12px 90px}
+.grid{display:grid;grid-template-columns:repeat(var(--cols,3),1fr);gap:12px}
+@media(max-width:760px){.grid{grid-template-columns:1fr}}
+.card{position:relative;background:var(--panel);border-radius:12px;padding:12px 8px 1px;border:2px solid transparent}
+.card{transition:box-shadow .18s,border-color .18s;container-type:inline-size}
+.card.selected{border-color:var(--sel);box-shadow:0 0 0 1px var(--sel),0 0 16px 3px var(--selglow)}
+.card.recording{border-color:var(--rec);box-shadow:0 0 0 1px var(--rec),0 0 18px 4px var(--recglow)}
+.card.recording.selected{box-shadow:0 0 0 3px var(--sel),0 0 18px 4px var(--recglow)}
+.card.playing{background:var(--playbg);border-color:var(--play);box-shadow:0 0 0 1px var(--play),0 0 18px 4px var(--playglow)}
+.card.playing .row{background:var(--playrow)}
+.card.playing .st{color:var(--playst)}
+.card.playing.selected{border-color:var(--sel);box-shadow:0 0 0 3px var(--sel),0 0 18px 4px var(--playglow)}
+.card.selected .gang{background:var(--sel);color:#05210f}
+@container (max-width:400px){.row{grid-template-columns:96px 1fr 42px 42px;gap:6px}.tc b{font-size:14px}.nm,.st{font-size:14px}}
+.card.offline,.card.disabled{opacity:.55}
+.card.disabled{filter:grayscale(1)}
+.card.disabled .gang,.card.monitor .gang{background:var(--pill);color:var(--mut);cursor:not-allowed}
+.rec:disabled,.stp:disabled{opacity:.45;cursor:not-allowed;box-shadow:none}
+.gang{position:absolute;top:0;left:10px;transform:translateY(-1px);background:var(--card);border-radius:0 0 8px 8px;padding:1px 9px;font-size:11px;font-weight:700;display:flex;gap:6px;align-items:center;cursor:pointer}
+.gang input{width:14px;height:14px;margin:0}
+.row{display:grid;grid-template-columns:150px 1fr 48px 48px;gap:8px;align-items:stretch;background:var(--card);border-radius:12px;padding:5px}
+.tc{border:2px solid var(--line);border-radius:30px;padding:2px 6px;text-align:center}
+.tc b{display:block;font:700 18px/1.15 ui-monospace,Consolas,monospace;letter-spacing:.02em}
+.tc small,.mut{color:var(--mut);font-size:11px}
+.tc small{display:block;line-height:1.1}
+.mid{text-align:center;align-self:center}
+.nm{font-weight:700;font-size:16px}
+.st{font-weight:700;font-size:17px}
+.recording .st{color:var(--recst)}
+.rec,.stp{border:0;border-radius:12px;font-size:22px;cursor:pointer;min-height:38px}
+.rec{background:var(--recdim)}
+.recording .rec{background:var(--rec);color:#fff;box-shadow:0 0 14px var(--rec)}
+.stp{background:var(--stop)}
+.rec:active,.stp:active{transform:scale(.95)}
+.foot{display:flex;gap:8px;justify-content:space-between;margin-top:4px}
+.pill{background:var(--pill);border-radius:8px;padding:3px 10px;font-size:12px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-height:22px}
+.ip{font-weight:700;color:var(--text)}
+.bar{position:fixed;left:0;right:0;bottom:0;display:flex;gap:10px;align-items:center;padding:10px 12px;background:var(--ink);border-top:1px solid var(--line)}
+.bar .sp{flex:1}
+.set{background:var(--panel);border-radius:10px;padding:12px 14px;margin-bottom:10px;display:flex;flex-wrap:wrap;gap:14px;align-items:center}
+.set label{display:flex;gap:8px;align-items:center}
+input:not([type=checkbox]),select{background:var(--ink);border:1px solid var(--line);border-radius:6px;padding:7px 9px}
+input[type=checkbox]{width:18px;height:18px}
+table{width:100%;border-collapse:collapse;background:var(--panel);border-radius:10px;overflow:hidden}
+th{background:var(--card);color:var(--mut);font-size:12px;letter-spacing:.06em;text-transform:uppercase;padding:9px;text-align:left}
+td{padding:6px 8px}
+td input:not([type=checkbox]){width:100%}
+tbody{counter-reset:r}
+td.n::before{counter-increment:r;content:"UNIT " counter(r);font-weight:700;font-size:12px;white-space:nowrap}
+.x{background:none;border:0;cursor:pointer;font-size:16px}
+#toast{position:fixed;left:50%;bottom:70px;transform:translateX(-50%);background:#1b8f5a;padding:10px 18px;border-radius:8px;font-weight:600;opacity:0;pointer-events:none;transition:opacity .2s;max-width:90vw}
+#toast.bad{background:#b3261e}#toast.show{opacity:1}
+[hidden]{display:none!important}
+</style></head>
+<body>
+<header class="hdr">
+  <div class="logo" aria-hidden="true"><svg viewBox="0 0 32 32" fill="none"><circle cx="16" cy="16" r="12.5" stroke="var(--accent)" stroke-width="2.2"/><circle cx="16" cy="16" r="6" fill="var(--rec)"/><path d="M16 1.5v5M16 25.5v5M1.5 16h5M25.5 16h5" stroke="var(--accent)" stroke-width="2" stroke-linecap="round"/></svg></div>
+  <div class="ttl"><h1><b>NAVA</b>Multi KI PRO Controller</h1><small>AJA Ki Pro &middot; ganged recording control</small></div>
+  <span class="ver">v. 1</span>
+  <span class="hsp"></span>
+  <span class="chip" id="modeChip"><i></i><span>Dry run</span></span>
+</header>
+<nav class="tabs">
+  <button class="tab on" data-tab="control">⚙ Control</button>
+  <button class="tab" data-tab="settings">🛠 Settings</button>
+  <button class="btn" id="saveTop" title="Save the unit list from Settings and reload the units">💾 Save &amp; Apply</button>
+  <button class="btn" id="exitApp" title="Close the controller program">⏻ Exit application</button>
+</nav>
+<div id="banner" class="banner" hidden>DRY RUN — no commands are sent to the units; REC / STOP shown on the cards is simulated. Turn on LIVE MODE in SETTINGS.</div>
+
+<main id="control"><div class="grid" id="grid"></div></main>
+<div class="bar" id="bar">
+  <button class="btn" id="selAll">Select all</button>
+  <span id="selCount" class="mut">GANG UNITS (0 selected):</span>
+  <button class="btn" id="gRec">● Gang record</button>
+  <button class="btn" id="gStop">■ Gang stop</button>
+  <button class="btn" id="allStop">■ Stop all enabled</button>
+  <span class="sp"></span>
+  <button class="btn" id="clr">Clear selection</button>
+</div>
+
+<main id="settings" hidden>
+  <div class="set">
+    <label><input type="checkbox" id="live"> LIVE MODE (unchecked = DRY RUN)</label>
+    <span class="mut">Dry run sends nothing to the units. This browser remembers your choice and re-applies it each time the page loads.</span>
+  </div>
+  <div class="set">
+    <label>UI THEME <select id="theme"><option value="blue">Blue Broadcast</option><option value="graphite">Graphite</option><option value="midnight">Midnight (OLED black)</option><option value="teal">Teal Studio</option><option value="daylight">Daylight (bright room)</option></select></label>
+    <label>CARD LAYOUT <select id="cols"><option value="1">1 column</option><option value="2">2 columns</option><option value="3">3 columns</option><option value="4">4 columns</option></select></label>
+    <span class="mut">Preview immediately; saved in this browser. Cards wrap to as many rows as needed.</span>
+  </div>
+  <div class="set">
+    <label>POLL RATE <select id="poll"><option value="0.5">500 ms</option><option value="1">1 s</option><option value="2">2 s</option><option value="5">5 s</option></select></label>
+    <span class="mut">How often the bridge reads state and timecode from each unit.</span>
+  </div>
+  <div class="set">
+    <label>NUMBER OF UNITS <select id="count"></select></label>
+    <span class="mut">1 to 24. Rows below are added or removed to match; nothing changes until Save &amp; apply.</span>
+  </div>
+  <table><thead><tr><th>Unit</th><th>Name</th><th>IP address</th><th style="width:90px">HTTP port</th><th>Password</th><th title="Control = full control. Monitor only = status and timecode shown, no commands. Off = not contacted.">Mode</th><th></th></tr></thead>
+  <tbody id="rows"></tbody></table>
+  <div class="set" style="margin-top:10px">
+    <button class="btn" id="add">+ Add unit</button>
+    <button class="btn" id="save">Save &amp; apply</button>
+    <span class="mut" id="saveNote"></span>
+  </div>
+</main>
+<div id="toast"></div>
+
+<script>
+const $=(s,r=document)=>r.querySelector(s),$$=(s,r=document)=>[...r.querySelectorAll(s)];
+let token=sessionStorage.getItem('kipro-token')||'',devs=[],stat={},live=false,cfg=null,es=null;
+const sel=new Set(),MAX=24,THEMES=['blue','graphite','midnight','teal','daylight'],prefs=Object.assign({theme:'blue',cols:3,live:false},(()=>{try{return JSON.parse(localStorage.getItem('kipro-ui')||'{}')}catch{return{}}})());
+if(!THEMES.includes(prefs.theme))prefs.theme='blue';
+prefs.cols=[1,2,3,4].includes(+prefs.cols)?+prefs.cols:3;prefs.live=prefs.live===true;
+let gone=false;
+
+async function api(path,opts={},retried=false){
+  const h={'Content-Type':'application/json'};if(token)h.Authorization='Bearer '+token;
+  const r=await fetch(path,{...opts,headers:h});
+  if(r.status===401){
+    token='';sessionStorage.removeItem('kipro-token');
+    if(!retried){const t=prompt('Bridge token:')||'';if(t){token=t;sessionStorage.setItem('kipro-token',t);return api(path,opts,true)}}
+  }
+  const j=await r.json().catch(()=>({}));
+  if(!r.ok)throw new Error(j.error||'HTTP '+r.status);
+  return j;
+}
+let tt;function toast(m,bad){const t=$('#toast');t.textContent=m;t.className=(bad?'bad ':'')+'show';clearTimeout(tt);tt=setTimeout(()=>t.className='',4500)}
+const pretty=t=>t?String(t).replace(/_/g,' ').toLowerCase().replace(/(^|\s)\w/g,c=>c.toUpperCase()):'—';
+
+function applyPrefs(){document.documentElement.dataset.theme=prefs.theme;$('#grid').style.setProperty('--cols',prefs.cols);$('#theme').value=prefs.theme;$('#cols').value=prefs.cols}
+const store=()=>{try{localStorage.setItem('kipro-ui',JSON.stringify(prefs))}catch{}};
+function savePrefs(){store();applyPrefs()}
+function setLive(v){live=v;prefs.live=v;store();renderMode()}
+$('#theme').onchange=e=>{prefs.theme=e.target.value;savePrefs()};
+$('#cols').onchange=e=>{prefs.cols=+e.target.value;savePrefs()};
+function showTab(n){$$('.tab').forEach(x=>x.classList.toggle('on',x.dataset.tab===n));
+  $('#control').hidden=$('#bar').hidden=n!=='control';$('#settings').hidden=n!=='settings';$('#saveTop').style.visibility=n==='settings'?'visible':'hidden'}
+$$('.tab').forEach(b=>b.onclick=()=>showTab(b.dataset.tab));
+
+function renderMode(){$('#banner').hidden=live;$('#live').checked=live;const c=$('#modeChip');c.classList.toggle('live',live);c.lastElementChild.textContent=live?'Live':'Dry run'}
+$('#live').onchange=async e=>{
+  const want=e.target.checked;
+  if(want&&!confirm('Turn LIVE MODE on? Commands will be sent to the real units.')){e.target.checked=false;return}
+  try{await api('/api/mode',{method:'POST',body:JSON.stringify({live:want})});setLive(want)}
+  catch(err){e.target.checked=!want;toast(err.message,true)}
+};
+
+async function cmd(action,targets){
+  if(!targets.length)return toast('Nothing selected',true);
+  try{
+    const r=await api('/api/command',{method:'POST',body:JSON.stringify({action,targets})});
+    const bad=Object.values(r.results).filter(v=>!v.ok).map(v=>v.error);
+    const odd=Object.entries(r.results).filter(([,v])=>v.ok&&v.value&&v.value.matched===false).map(([n])=>n);
+    if(bad.length)toast(bad.join(' · '),true);else if(odd.length)toast('Unexpected state after '+action+': '+odd.join(', '),true);
+  }catch(e){toast(e.message,true)}
+}
+
+function buildGrid(){
+  const g=$('#grid');g.innerHTML='';
+  devs.forEach(d=>{
+    const el=document.createElement('div');el.className='card';el.dataset.n=d.name;
+    el.innerHTML=`<label class="gang"><input type="checkbox"><span data-f="gl"> GANG</span></label>
+      <div class="row"><div class="tc"><b data-f="tc">--:--:--:--</b><small data-f="free"></small></div>
+      <div class="mid"><div class="nm" data-f="nm"></div><div class="st" data-f="st"></div></div>
+      <button class="rec" title="Record">●</button><button class="stp" title="Stop">■</button></div>
+      <div class="foot"><span class="pill" data-f="clip"></span><span class="pill ip" data-f="ip"></span></div>`;
+    $('[data-f=nm]',el).textContent=d.name;$('[data-f=ip]',el).textContent=d.ip;
+    $('input',el).checked=sel.has(d.name)&&d.enabled;
+    $('input',el).disabled=!d.enabled;
+    $('input',el).onchange=e=>{if(!d.enabled){e.target.checked=false;sel.delete(d.name);return}e.target.checked?sel.add(d.name):sel.delete(d.name);updateCard(d.name);count()};
+    $('.rec',el).onclick=()=>cmd('record',[d.name]);
+    $('.stp',el).onclick=()=>cmd('stop',[d.name]);
+    g.appendChild(el);updateCard(d.name);
+  });
+  count();
+}
+const isPlay=t=>{t=String(t||'').toLowerCase();return /forward|play/.test(t)&&!/step|error|pause|\dx/.test(t)};
+function updateCard(n){
+  const el=$(`.card[data-n="${CSS.escape(n)}"]`);if(!el)return;
+  const d=devs.find(x=>x.name===n),s=stat[n]||{},watch=d.enabled||d.monitor,on=watch&&!!s.online,f=k=>$(`[data-f=${k}]`,el);
+  f('tc').textContent=on&&s.timecode?s.timecode:'--:--:--:--';
+  f('free').textContent=on&&s.free_percent!=null?'free '+s.free_percent+'%':'TC';
+  f('st').textContent=!watch?'Disabled':on?pretty(s.state)+(s.simulated?' (sim)':''):'OFFLINE';
+  f('clip').textContent=on&&s.clip?s.clip:(s.system_name||'');
+  f('clip').title=!on&&s.error?s.error:'';
+  f('gl').textContent=d.enabled?' GANG':d.monitor?' MONITOR':' OFF';
+  el.classList.toggle('recording',on&&/record/i.test(s.state||''));
+  el.classList.toggle('playing',on&&isPlay(s.state));
+  el.classList.toggle('selected',sel.has(n));
+  el.classList.toggle('offline',watch&&!on);el.classList.toggle('disabled',!watch);
+  el.classList.toggle('monitor',!d.enabled&&!!d.monitor);
+  const box=$('input',el);
+  if(!d.enabled){sel.delete(n);box.checked=false;el.classList.remove('selected');count()}
+  box.disabled=!d.enabled;$('.rec',el).disabled=$('.stp',el).disabled=!d.enabled;
+}
+function count(){$('#selCount').textContent=`GANG UNITS (${sel.size} selected):`}
+function syncChecks(){$$('.card').forEach(c=>{const d=devs.find(x=>x.name===c.dataset.n),box=$('input',c);box.disabled=!d||!d.enabled;box.checked=!!d&&d.enabled&&sel.has(c.dataset.n);c.classList.toggle('selected',box.checked)});count()}
+$('#selAll').onclick=()=>{devs.filter(d=>d.enabled).forEach(d=>sel.add(d.name));syncChecks()};
+$('#clr').onclick=()=>{sel.clear();syncChecks()};
+$('#gRec').onclick=()=>cmd('record',[...sel]);
+$('#gStop').onclick=()=>cmd('stop',[...sel]);
+$('#allStop').onclick=()=>{const enabled=devs.filter(d=>d.enabled);if(!enabled.length)return;if(!confirm(`Stop all ${enabled.length} enabled machine(s)?\n\nThis will send STOP to every enabled machine.`))return;cmd('stop',enabled.map(d=>d.name));};
+
+function addRow(d={}){
+  const tr=document.createElement('tr');
+  tr.innerHTML=`<td class="n"></td><td><input data-k="name"></td><td><input data-k="ip"></td>
+    <td><input data-k="port" type="number" min="1" max="65535"></td>
+    <td><input data-k="password" type="password" autocomplete="new-password"></td>
+    <td><select data-k="mode"><option value="enabled">Control</option><option value="monitor">Monitor only</option><option value="off">Off</option></select></td><td><button class="x" title="Remove">✕</button></td>`;
+  const v=k=>$(`[data-k=${k}]`,tr);
+  v('name').value=d.name||'';v('ip').value=d.ip||'';v('port').value=d.port||80;
+  v('mode').value=d.enabled===false?(d.monitor?'monitor':'off'):'enabled';v('password').placeholder=d.has_password?'(unchanged)':'';
+  if(d.has_password!==undefined)tr.dataset.orig=d.name;
+  $('.x',tr).onclick=()=>{tr.remove();syncCount()};
+  $('#rows').appendChild(tr);
+}
+function buildSettings(){
+  $('#rows').innerHTML='';cfg.devices.forEach(d=>addRow(d));
+  const p=$('#poll'),v=cfg.poll.interval;
+  if(![...p.options].some(o=>+o.value===v))p.add(new Option(v+' s',v));
+  p.value=v;
+  $('#saveNote').textContent=cfg.editable?'':'Read-only: the bridge was started without a config file.';
+  $('#save').disabled=$('#saveTop').disabled=!cfg.editable;syncCount();
+}
+for(let i=1;i<=MAX;i++)$('#count').add(new Option(i+(i>1?' units':' unit'),i));
+const nextName=()=>{const used=new Set($$('#rows [data-k=name]').map(i=>i.value.trim().toLowerCase()));let i=1;while(used.has('kp'+i))i++;return'KP'+i};
+function syncCount(){
+  const n=$$('#rows tr').length,c=$('#count');
+  if(n&&![...c.options].some(o=>+o.value===n))c.add(new Option(n+' units',n));
+  c.value=n;c.disabled=!cfg.editable;$('#add').disabled=!cfg.editable||n>=MAX;
+}
+$('#count').onchange=e=>{
+  const n=+e.target.value,rows=()=>$$('#rows tr');
+  while(rows().length<n)addRow({name:nextName()});
+  while(rows().length>n)rows().pop().remove();
+  syncCount();
+};
+$('#add').onclick=()=>{if($$('#rows tr').length>=MAX)return toast('Maximum is '+MAX+' units',true);addRow({name:nextName()});syncCount()};
+async function saveConfig(){
+  const devices=$$('#rows tr').map(tr=>{const v=k=>$(`[data-k=${k}]`,tr);
+    return{name:v('name').value.trim(),ip:v('ip').value.trim(),port:+v('port').value||80,enabled:v('mode').value==='enabled',monitor:v('mode').value==='monitor',password:v('password').value,orig:tr.dataset.orig||undefined}});
+  const names=devices.map(d=>d.name.toLowerCase());
+  if(!devices.length||devices.length>MAX)return toast('Use between 1 and '+MAX+' units',true);
+  if(devices.some(d=>!d.name)||new Set(names).size!==names.length)return toast('Every unit needs a unique name',true);
+  const badIp=devices.find(d=>!d.ip||/[\s\/@?#]/.test(d.ip)),badPort=devices.find(d=>!Number.isInteger(d.port)||d.port<1||d.port>65535);
+  if(badIp)return toast(badIp.name+': enter a plain IP address or hostname (no http://, slashes or port)',true);
+  if(badPort)return toast(badPort.name+': port must be 1-65535',true);
+  try{await api('/api/config',{method:'PUT',body:JSON.stringify({devices,interval:+$('#poll').value})});
+    showTab('control');toast('Saved — units reloaded');await loadAll()}
+  catch(e){toast(e.message,true)}
+}
+$('#save').onclick=$('#saveTop').onclick=saveConfig;
+
+function closed(){
+  gone=true;if(es)es.close();
+  document.body.innerHTML='<div class="gone">Ki Pro controller has closed.<br><small class="mut">You can close this tab.</small></div>';
+  try{window.close()}catch{}
+}
+$('#exitApp').onclick=async()=>{
+  if(!confirm('Exit the Ki Pro controller?\n\nThe program will close. Units keep doing what they are doing (a recording in progress keeps recording).'))return;
+  try{await api('/api/shutdown',{method:'POST',body:'{}'})}
+  catch(e){if(!(e instanceof TypeError)){toast(e.message,true);return}}   // TypeError = connection dropped = it exited
+  closed();
+};
+
+let et;
+function connect(){
+  if(es)es.close();
+  es=new EventSource('/api/events'+(token?'?token='+encodeURIComponent(token):''));
+  es.onopen=()=>clearTimeout(et);
+  es.onerror=()=>{clearTimeout(et);if(gone)return;
+    if(es.readyState===2){et=setTimeout(loadAll,3000);return}   // closed by the server (e.g. bad token / too many streams)
+    et=setTimeout(()=>{if(es.readyState!==1)toast('Lost connection to the bridge — retrying…',true)},4000)};
+  es.addEventListener('snapshot',e=>{const j=JSON.parse(e.data);Object.assign(stat,j.statuses);live=j.live;renderMode();devs.forEach(d=>updateCard(d.name))});
+  es.addEventListener('status',e=>{const j=JSON.parse(e.data);stat[j.device]=j.status;updateCard(j.device)});
+  es.addEventListener('mode',e=>setLive(JSON.parse(e.data).live));
+  es.addEventListener('reload',()=>setTimeout(loadAll,400));
+}
+let restored=false;
+async function restoreMode(){
+  if(restored)return;restored=true;
+  if(prefs.live&&!live){
+    try{await api('/api/mode',{method:'POST',body:JSON.stringify({live:true})});live=true;toast('LIVE MODE restored from your last session')}
+    catch(e){toast('Could not restore LIVE MODE: '+e.message,true)}
+  }
+}
+async function loadAll(){
+  if(gone)return;
+  try{
+    const[d,c]=await Promise.all([api('/api/devices'),api('/api/config')]);
+    devs=d.devices;stat={};devs.forEach(x=>stat[x.name]=x.status);cfg=c;live=c.live;
+    [...sel].forEach(n=>{if(!devs.some(x=>x.name===n&&x.enabled))sel.delete(n)});
+    await restoreMode();buildGrid();buildSettings();renderMode();connect();
+  }catch(e){if(gone)return;toast('Cannot reach the bridge: '+e.message,true);setTimeout(loadAll,5000)}
+}
+applyPrefs();loadAll();
+</script></body></html>

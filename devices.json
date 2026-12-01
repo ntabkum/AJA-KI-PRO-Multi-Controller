@@ -1,0 +1,138 @@
+{
+  "devices": [
+    {
+      "name": "KP1",
+      "ip": "192.168.200.101",
+      "port": 80,
+      "enabled": true
+    },
+    {
+      "name": "KP2",
+      "ip": "192.168.200.102",
+      "port": 80,
+      "enabled": true
+    },
+    {
+      "name": "KP3",
+      "ip": "10.1.32.201",
+      "port": 80,
+      "enabled": false,
+      "monitor": true
+    },
+    {
+      "name": "KP4",
+      "ip": "10.1.32.202",
+      "port": 80,
+      "enabled": false,
+      "monitor": true
+    },
+    {
+      "name": "KP5",
+      "ip": "10.1.32.203",
+      "port": 80,
+      "enabled": true
+    },
+    {
+      "name": "KP6",
+      "ip": "10.1.32.204",
+      "port": 80,
+      "enabled": true
+    },
+    {
+      "name": "KP7",
+      "ip": "10.1.32.205",
+      "port": 80,
+      "enabled": true
+    },
+    {
+      "name": "KP8",
+      "ip": "10.1.32.206",
+      "port": 80,
+      "enabled": true
+    },
+    {
+      "name": "KP9",
+      "ip": "10.1.32.207",
+      "port": 80,
+      "enabled": true
+    },
+    {
+      "name": "KP10",
+      "ip": "10.1.32.208",
+      "port": 80,
+      "enabled": true
+    },
+    {
+      "name": "KP11",
+      "ip": "1.0.0.2",
+      "port": 80,
+      "enabled": true
+    },
+    {
+      "name": "KP12",
+      "ip": "1.0.0.3",
+      "port": 80,
+      "enabled": true
+    },
+    {
+      "name": "KP13",
+      "ip": "1.0.0.4",
+      "port": 80,
+      "enabled": true
+    },
+    {
+      "name": "KP14",
+      "ip": "1.0.0.5",
+      "port": 80,
+      "enabled": true
+    },
+    {
+      "name": "KP15",
+      "ip": "1.0.0.6",
+      "port": 80,
+      "enabled": true
+    },
+    {
+      "name": "KP16",
+      "ip": "1.0.0.7",
+      "port": 80,
+      "enabled": true
+    },
+    {
+      "name": "KP17",
+      "ip": "1.0.0.8",
+      "port": 80,
+      "enabled": true
+    },
+    {
+      "name": "KP18",
+      "ip": "1.0.0.9",
+      "port": 80,
+      "enabled": true
+    },
+    {
+      "name": "KP19",
+      "ip": "1.0.0.10",
+      "port": 80,
+      "enabled": true
+    },
+    {
+      "name": "KP20",
+      "ip": "1.0.0.11",
+      "port": 80,
+      "enabled": true
+    }
+  ],
+  "groups": {
+    "stage": [
+      "KP1",
+      "KP2"
+    ],
+    "backup": []
+  },
+  "poll": {
+    "interval": 1.0,
+    "slow_interval": 5.0,
+    "offline_interval": 5.0
+  }
+}
