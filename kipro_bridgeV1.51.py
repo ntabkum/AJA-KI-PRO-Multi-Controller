@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""NT REST/API multi KI PRO Controller (AJA) by นวปฎล ทับคำ  v 1.5
+"""NT REST/API multi KI PRO Controller (AJA) by นวปฎล ทับคำ  v 1.5.1
 kipro_bridge.py - the whole Ki Pro controller in one file (Python 3.8+, standard library only).
 
     python kipro_bridge.py --init                       # write an example devices.json
