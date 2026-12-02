@@ -424,6 +424,7 @@ async function loadNet(){
   try{net=await api('/api/network')}catch(e){net=null}
   if(!net){$('#netSet').style.display='none';return}
   $('#netSet').style.display='';
+  $('#exitApp').style.display=net.local_client===false?'none':'';   // Exit is only for the computer running the bridge
   const box=$('#lan'),t=$('#netToken'),lock=!net.editable;
   box.checked=net.lan_access;box.disabled=lock||net.host_locked;
   t.value='';t.type='password';$('#tokShow').textContent='Show';
@@ -434,7 +435,7 @@ async function loadNet(){
   if(net.host_locked)n.push('Listen address was set with --host on the command line.');
   if(net.token_locked)n.push('Token comes from the command line / KIPRO_TOKEN.');
   if(net.lan_access&&net.urls.length)n.push('Other computers browse to: '+net.urls.join('   '));
-  $('#netNote').textContent=n.join(' ')||'Off = only this computer can open the page. Turning it on needs a token.'}
+  $('#netNote').textContent=n.join(' ')||'Off = only this computer can open the page, no token needed. The token is only asked for while this is on.'}
 $('#tokShow').onclick=()=>{const t=$('#netToken');t.type=t.type==='password'?'text':'password';$('#tokShow').textContent=t.type==='password'?'Show':'Hide'};
 $('#tokGen').onclick=()=>{const a=new Uint8Array(16),t=$('#netToken');crypto.getRandomValues(a);
   t.value=[...a].map(x=>'abcdefghijkmnpqrstuvwxyz23456789'[x%32]).join('');t.type='text';$('#tokShow').textContent='Hide'};

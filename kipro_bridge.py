@@ -1198,7 +1198,7 @@ class Bridge:
         self._handler: Any = None
         self._exit_timer: Optional[threading.Timer] = None
         self._apply_security()
-        self._clients, self._ever_connected = 0, False
+        self._clients, self._local_clients, self._ever_connected = 0, 0, False
         self._clients_lock = threading.Lock()
         self._reload_lock = threading.Lock()
         self._auth_fails: Dict[str, List[float]] = {}
@@ -1228,6 +1228,10 @@ class Bridge:
     def _apply_security(self) -> None:
         """Work out loopback-only behaviour from the current host and token."""
         self.loopback = self.host in LOOPBACK
+        # A token typed on the command line is always enforced. One stored in the config is enforced only
+        # while the bridge listens beyond this computer, so a local-only bridge needs no login.
+        stored = self._cli_token or self.net_cfg.get("token") or None
+        self.token = stored if (self._cli_token or not self.loopback) else None
         self.exit_when_ui_closes = self._ui_exit_wanted and self.loopback
         if not self.loopback and self._exit_timer:
             self._exit_timer.cancel()
@@ -1246,7 +1250,8 @@ class Bridge:
 
     def network_info(self) -> Dict[str, Any]:
         lan = self.host not in LOOPBACK
-        return {"lan_access": lan, "host": self.host, "port": self.port, "token_set": bool(self.token),
+        return {"lan_access": lan, "host": self.host, "port": self.port, "token_set": bool(self._cli_token or self.net_cfg.get("token")),
+                "token_required": bool(self.token),
                 "host_locked": self.host_locked, "token_locked": self.token_locked,
                 "editable": bool(self.config_path),
                 "urls": [f"http://{ip}:{self.port}/" for ip in _lan_ips()] if lan else []}
@@ -1274,7 +1279,7 @@ class Bridge:
                 raise ConfigError("set a token before turning on network access")
             net = {"lan_access": new_host not in LOOPBACK, "token": cfg_token}
             _write_private(self.config_path, json.dumps(self._with_network(self.fleet.to_config(), net), indent=2))
-            self.net_cfg, self.token, self.host = net, effective or None, new_host
+            self.net_cfg, self.host = net, new_host
             self._apply_security()
             job = (self._rebind, (new_host, old_host)) if new_host != old_host else (self._announce_reload, ())
             t = threading.Timer(0.5, job[0], job[1])      # after this HTTP reply has gone out
@@ -1376,23 +1381,29 @@ class Bridge:
         self.exit_reason = self.exit_reason or reason
         self.exit_event.set()
 
-    def client_connected(self) -> bool:
-        """Register a live-status stream. False if too many are already open."""
+    def client_connected(self, local: bool = True) -> bool:
+        """Register a live-status stream. False if too many are already open.
+        Only streams from this computer count towards "exit when the UI closes"; remote ones never do."""
         with self._clients_lock:
             if self._clients >= MAX_EVENT_STREAMS:
                 return False
             self._clients += 1
-            self._ever_connected = True
-            if self._exit_timer:
-                self._exit_timer.cancel()
-                self._exit_timer = None
+            if local:
+                self._local_clients += 1
+                self._ever_connected = True
+                if self._exit_timer:
+                    self._exit_timer.cancel()
+                    self._exit_timer = None
             return True
 
-    def client_disconnected(self) -> None:
-        """When the last web UI goes away, exit after `exit_grace` seconds (a page reload reconnects)."""
+    def client_disconnected(self, local: bool = True) -> None:
+        """When the last local web UI goes away, exit after `exit_grace` seconds (a page reload reconnects)."""
         with self._clients_lock:
             self._clients = max(0, self._clients - 1)
-            if self._clients or self.stopping.is_set() or not (self.exit_when_ui_closes and self._ever_connected):
+            if not local:
+                return                                  # a remote browser closing never affects the bridge
+            self._local_clients = max(0, self._local_clients - 1)
+            if self._local_clients or self.stopping.is_set() or not (self.exit_when_ui_closes and self._ever_connected):
                 return
             self._exit_timer = threading.Timer(self.exit_grace, self._exit_if_idle)
             self._exit_timer.daemon = True
@@ -1400,7 +1411,7 @@ class Bridge:
 
     def _exit_if_idle(self) -> None:
         with self._clients_lock:
-            idle = self._clients == 0
+            idle = self._local_clients == 0
         if idle:
             self.request_exit("the web UI was closed")
 
@@ -1711,7 +1722,7 @@ class _Handler(BaseHTTPRequestHandler):
         self._send_json(200, {"ok": True, "blanked": blanked})
 
     def _network_get(self, query: Dict[str, Any]) -> None:
-        self._send_json(200, self.bridge.network_info())      # the token itself is never sent back
+        self._send_json(200, {**self.bridge.network_info(), "local_client": self._is_local()})   # never the token itself
 
     def _network_put(self, query: Dict[str, Any]) -> None:
         body = self._read_json()
@@ -1735,7 +1746,22 @@ class _Handler(BaseHTTPRequestHandler):
         self.bridge.fleet.set_live(live)
         self._send_json(200, {"live": live})
 
+    def _is_local(self) -> bool:
+        """True when this request comes from the computer running the bridge (loopback, or its own LAN address)."""
+        def plain(a: str) -> str:
+            a = a.split("%")[0]
+            return a[7:] if a.startswith("::ffff:") else a
+        addr = plain(self.client_address[0])
+        if addr == "::1" or addr.startswith("127."):
+            return True
+        try:
+            return addr == plain(self.connection.getsockname()[0])
+        except OSError:
+            return False
+
     def _shutdown(self, query: Dict[str, Any]) -> None:
+        if not self._is_local():
+            raise _HttpError(403, "Exit can only be used from the computer running the bridge")
         self._send_json(200, {"ok": True})
         self.bridge.request_exit("Exit was requested from the web UI")
 
@@ -1753,7 +1779,8 @@ class _Handler(BaseHTTPRequestHandler):
 
     def _events(self, query: Dict[str, Any]) -> None:
         fleet = self.bridge.fleet
-        if not self.bridge.client_connected():
+        local = self._is_local()
+        if not self.bridge.client_connected(local):
             raise _HttpError(429, "too many open event streams")
         q = fleet.subscribe()
         try:
@@ -1786,7 +1813,7 @@ class _Handler(BaseHTTPRequestHandler):
             pass                                      # client went away
         finally:
             fleet.unsubscribe(q)
-            self.bridge.client_disconnected()
+            self.bridge.client_disconnected(local)
 
     def _static(self, path: str) -> None:
         """Serve the web UI. A single file is served only at / and /index.html, so the config
