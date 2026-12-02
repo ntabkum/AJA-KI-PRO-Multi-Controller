@@ -17,6 +17,60 @@
       "ip": "10.1.32.201",
       "port": 80,
       "enabled": true
+    },
+    {
+      "name": "KP4",
+      "ip": "1.23.3.4",
+      "port": 80,
+      "enabled": true
+    },
+    {
+      "name": "KP5",
+      "ip": "",
+      "port": 80,
+      "enabled": false
+    },
+    {
+      "name": "KP6",
+      "ip": "",
+      "port": 80,
+      "enabled": false
+    },
+    {
+      "name": "KP7",
+      "ip": "",
+      "port": 80,
+      "enabled": false
+    },
+    {
+      "name": "KP8",
+      "ip": "",
+      "port": 80,
+      "enabled": false
+    },
+    {
+      "name": "KP9",
+      "ip": "",
+      "port": 80,
+      "enabled": false
+    },
+    {
+      "name": "KP10",
+      "ip": "",
+      "port": 80,
+      "enabled": false
+    },
+    {
+      "name": "KP11",
+      "ip": "",
+      "port": 80,
+      "enabled": false
+    },
+    {
+      "name": "KP12",
+      "ip": "",
+      "port": 80,
+      "enabled": false
     }
   ],
   "groups": {
