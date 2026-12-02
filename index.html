@@ -160,7 +160,7 @@ td.n::before{counter-increment:r;content:"UNIT " counter(r);font-weight:700;font
 <script>
 const $=(s,r=document)=>r.querySelector(s),$$=(s,r=document)=>[...r.querySelectorAll(s)];
 let token=sessionStorage.getItem('kipro-token')||'',devs=[],stat={},live=false,cfg=null,es=null;
-const sel=new Set(),MAX=24,THEMES=['blue','graphite','midnight','teal','daylight'],prefs=Object.assign({theme:'blue',cols:3,live:false,scale:'auto'},(()=>{try{return JSON.parse(localStorage.getItem('kipro-ui')||'{}')}catch{return{}}})());
+const sel=new Set(),UNAME={},MAX=24,THEMES=['blue','graphite','midnight','teal','daylight'],prefs=Object.assign({theme:'blue',cols:3,live:false,scale:'auto'},(()=>{try{return JSON.parse(localStorage.getItem('kipro-ui')||'{}')}catch{return{}}})());
 if(!THEMES.includes(prefs.theme))prefs.theme='blue';
 prefs.cols=[1,2,3,4].includes(+prefs.cols)?+prefs.cols:3;if(prefs.scale!=='auto'&&!(+prefs.scale>=.5&&+prefs.scale<=3))prefs.scale='auto';prefs.live=prefs.live===true;
 let gone=false;
@@ -324,11 +324,13 @@ function updateCard(n){
   const el=$(`.card[data-n="${CSS.escape(n)}"]`);if(!el)return;
   const d=devs.find(x=>x.name===n),s=stat[n]||{},watch=d.enabled||d.monitor,on=watch&&!!s.online,f=k=>$(`[data-f=${k}]`,el);
   tcUpdate(n,el,s,on);
+  if(on&&s.system_name)UNAME[n]=String(s.system_name).trim();
+  f('nm').textContent=UNAME[n]||d.name;f('nm').title=UNAME[n]&&UNAME[n]!==d.name?'Unit name: '+UNAME[n]+' (listed as '+d.name+' in Settings)':'';
   const rl=on&&s.timecode?rateLabel(s):'',fp=on&&s.free_percent!=null?s.free_percent+'%':'';
   f('free').textContent=rl&&fp?rl+' · '+fp:rl||(fp?'free '+fp:'TC');
   f('free').title=on?rateTip(s,fp):'';
   f('st').textContent=!watch?'Disabled':on?pretty(s.state)+(s.simulated?' (sim)':''):'OFFLINE';
-  f('clip').textContent=on&&s.clip?s.clip:(s.system_name||'');
+  f('clip').textContent=on&&s.clip?s.clip:'';
   f('clip').title=!on&&s.error?s.error:'';
   f('gl').textContent=d.enabled?' GANG':d.monitor?' MONITOR':' OFF';
   el.classList.toggle('recording',on&&/record/i.test(s.state||''));
@@ -518,7 +520,7 @@ async function loadAll(){
   if(gone)return;
   try{
     const[d,c]=await Promise.all([api('/api/devices'),api('/api/config')]);
-    devs=d.devices;stat={};devs.forEach(x=>stat[x.name]=x.status);cfg=c;live=c.live;
+    devs=d.devices;stat={};Object.keys(UNAME).forEach(k=>{if(!d.devices.some(x=>x.name===k))delete UNAME[k]});devs.forEach(x=>stat[x.name]=x.status);cfg=c;live=c.live;
     sel.clear();(d.selected||[]).forEach(n=>{if(devs.some(x=>x.name===n&&x.enabled))sel.add(n)});
     await restoreMode();buildGrid();buildSettings();renderMode();connect();loadNet();
   }catch(e){if(gone)return;toast('Cannot reach the bridge: '+e.message,true);setTimeout(loadAll,5000)}
