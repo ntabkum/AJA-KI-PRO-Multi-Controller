@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>NAVA Multi KI PRO Controller V1.2</title>
+<title>NAVA Multi KI PRO Controller v 1.5</title>
 <style>
 :root{--accent:#6fb6ff;--bg:#10243a;--panel:#1f3d5c;--card:#2a4d70;--pill:#33597f;--line:#4a79a3;--text:#e8f1fa;--mut:#9db8d1;--rec:#e5322d;--recdim:#6b1d22;--stop:#343c47;--amber:#6f5a12;--ink:#0d1b2b;--sel:#3ddc84;--selglow:#3ddc8499;--recglow:#e5322dbb;--recst:#ff8a85;--play:#2fd573;--playbg:#103d27;--playrow:#1b6b43;--playglow:#2fd57399;--playst:#8dffb9}
 [data-theme=graphite]{--accent:#c3cddb;--bg:#16181c;--panel:#24282e;--card:#2d323a;--pill:#3a404a;--line:#555d6a;--text:#eceff3;--mut:#9aa3af;--amber:#5e4b0e;--ink:#101215}
@@ -49,17 +49,19 @@ main{padding:0 12px 90px}
 .card.playing.selected{border-color:var(--sel);box-shadow:0 0 0 3px var(--sel),0 0 18px 4px var(--playglow)}
 .card.selected .gang{background:var(--sel);color:#05210f}
 @container (max-width:400px){.row{grid-template-columns:96px 1fr 42px 42px;gap:6px}.tc b{font-size:14px}.nm,.st{font-size:14px}}
+.card.busy .st{animation:pulse 1s infinite}
 .card.offline,.card.disabled{opacity:.55}
 .card.disabled{filter:grayscale(1)}
 .card.disabled .gang,.card.monitor .gang{background:var(--pill);color:var(--mut);cursor:not-allowed}
 .rec:disabled,.stp:disabled{opacity:.45;cursor:not-allowed;box-shadow:none}
 .gang{position:absolute;top:0;left:10px;transform:translateY(-1px);background:var(--card);border-radius:0 0 8px 8px;padding:1px 9px;font-size:11px;font-weight:700;display:flex;gap:6px;align-items:center;cursor:pointer}
 .gang input{width:14px;height:14px;margin:0}
-.row{display:grid;grid-template-columns:150px 1fr 48px 48px;gap:8px;align-items:stretch;background:var(--card);border-radius:12px;padding:5px}
-.tc{border:2px solid var(--line);border-radius:30px;padding:2px 6px;text-align:center}
-.tc b{display:block;font:700 18px/1.15 ui-monospace,Consolas,monospace;letter-spacing:.02em}
+.row{display:grid;grid-template-columns:135px 1fr 48px 48px;gap:8px;align-items:stretch;background:var(--card);border-radius:12px;padding:5px}
+.tc{box-sizing:border-box;height:31px;align-self:center;display:flex;flex-direction:column;justify-content:center;border:2px solid var(--line);border-radius:30px;padding:0 6px;text-align:center}
+.tc b{display:block;font:700 17px/1 ui-monospace,Consolas,monospace;letter-spacing:.02em}
 .tc small,.mut{color:var(--mut);font-size:11px}
-.tc small{display:block;line-height:1.1}
+.tc small{display:block;font-size:10px;line-height:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.tc.df{border-color:var(--accent)}
 .mid{text-align:center;align-self:center}
 .nm{font-weight:700;font-size:16px}
 .st{font-weight:700;font-size:17px}
@@ -95,7 +97,7 @@ td.n::before{counter-increment:r;content:"UNIT " counter(r);font-weight:700;font
 <header class="hdr">
   <div class="logo" aria-hidden="true"><svg viewBox="0 0 32 32" fill="none"><circle cx="16" cy="16" r="12.5" stroke="var(--accent)" stroke-width="2.2"/><circle cx="16" cy="16" r="6" fill="var(--rec)"/><path d="M16 1.5v5M16 25.5v5M1.5 16h5M25.5 16h5" stroke="var(--accent)" stroke-width="2" stroke-linecap="round"/></svg></div>
   <div class="ttl"><h1><b>NAVA</b>Multi KI PRO Controller</h1><small>AJA Ki Pro &middot; ganged recording control</small></div>
-  <span class="ver">v. 1.2</span>
+  <span class="ver">v 1.5</span>
   <span class="hsp"></span>
   <span class="chip" id="modeChip"><i></i><span>Dry run</span></span>
 </header>
@@ -132,11 +134,18 @@ td.n::before{counter-increment:r;content:"UNIT " counter(r);font-weight:700;font
     <label>POLL RATE <select id="poll"><option value="0.5">500 ms</option><option value="1">1 s</option><option value="2">2 s</option><option value="5">5 s</option></select></label>
     <span class="mut">How often the bridge reads state and timecode from each unit.</span>
   </div>
+  <div class="set" id="netSet">
+    <label><input type="checkbox" id="lan"> ALLOW OTHER COMPUTERS ON THE NETWORK (listen on 0.0.0.0)</label>
+    <label>TOKEN <input id="netToken" type="password" autocomplete="new-password" style="width:210px"></label>
+    <button class="btn" id="tokShow" type="button">Show</button><button class="btn" id="tokGen" type="button">Generate</button>
+    <button class="btn" id="netApply" type="button">Apply network settings</button>
+    <span class="mut" id="netNote"></span>
+  </div>
   <div class="set">
     <label>NUMBER OF UNITS <select id="count"></select></label>
     <span class="mut">1 to 24. Rows below are added or removed to match; nothing changes until Save &amp; apply.</span>
   </div>
-  <table><thead><tr><th>Unit</th><th>Name</th><th>IP address</th><th style="width:90px">HTTP port</th><th>Password</th><th title="Control = full control. Monitor only = status and timecode shown, no commands. Off = not contacted.">Mode</th><th></th></tr></thead>
+  <table><thead><tr><th>Unit</th><th>Name</th><th>IP address</th><th style="width:90px">HTTP port</th><th>Password</th><th title="Frame rate used to count the timecode between polls. Auto = read from the unit. Pick one if the unit's rate cannot be read, or to force DF / NDF at 29.97 and 59.94.">TC rate</th><th title="Control = full control. Monitor only = status and timecode shown, no commands. Off = not contacted.">Mode</th><th></th></tr></thead>
   <tbody id="rows"></tbody></table>
   <div class="set" style="margin-top:10px">
     <button class="btn" id="add">+ Add unit</button>
@@ -187,18 +196,33 @@ $('#live').onchange=async e=>{
   catch(err){e.target.checked=!want;toast(err.message,true)}
 };
 
+// Commands are sent without waiting: the bridge answers at once and reports each unit as it finishes,
+// so one slow or unreachable unit can't hold up the page or the other units' results.
+const PEND={};
+const busy=(n,on)=>{const el=$(`.card[data-n="${CSS.escape(n)}"]`);if(el)el.classList.toggle('busy',on)};
+function cmdDone(id,timedOut){
+  const p=PEND[id];if(!p)return;clearTimeout(p.timer);delete PEND[id];
+  p.left.forEach(n=>busy(n,false));
+  if(timedOut&&p.left.size)toast('No reply yet from '+[...p.left].join(', ')+' — check that unit',true)}
+function cmdResult(j){
+  const p=PEND[j.id];if(!p)return;
+  p.left.delete(j.device);busy(j.device,false);
+  const r=j.result||{};
+  if(!r.ok)p.bad.push(r.error||j.device+': failed');
+  else if(r.value&&r.value.matched===false)p.odd.push(j.device);
+  if(p.bad.length)toast(p.bad.join(' · '),true);else if(p.odd.length)toast('Unexpected state after '+p.action+': '+p.odd.join(', '),true);
+  if(!p.left.size)cmdDone(j.id)}
 async function cmd(action,targets){
   if(!targets.length)return toast('Nothing selected',true);
-  try{
-    const r=await api('/api/command',{method:'POST',body:JSON.stringify({action,targets})});
-    const bad=Object.values(r.results).filter(v=>!v.ok).map(v=>v.error);
-    const odd=Object.entries(r.results).filter(([,v])=>v.ok&&v.value&&v.value.matched===false).map(([n])=>n);
-    if(bad.length)toast(bad.join(' · '),true);else if(odd.length)toast('Unexpected state after '+action+': '+odd.join(', '),true);
-  }catch(e){toast(e.message,true)}
+  const id='c'+Date.now().toString(36)+Math.random().toString(36).slice(2,7);
+  PEND[id]={action,left:new Set(targets),bad:[],odd:[],timer:setTimeout(()=>cmdDone(id,true),20000)};
+  targets.forEach(n=>busy(n,true));
+  try{await api('/api/command',{method:'POST',body:JSON.stringify({action,targets,wait:false,id})})}
+  catch(e){cmdDone(id);toast(e.message,true)}
 }
 
 function buildGrid(){
-  const g=$('#grid');g.innerHTML='';
+  const g=$('#grid');g.innerHTML='';Object.keys(TK).forEach(k=>delete TK[k]);
   devs.forEach(d=>{
     const el=document.createElement('div');el.className='card';el.dataset.n=d.name;
     el.innerHTML=`<label class="gang"><input type="checkbox"><span data-f="gl"> GANG</span></label>
@@ -216,12 +240,70 @@ function buildGrid(){
   });
   count();
 }
+// ---- local timecode clock: count frames between polls so the display runs smoothly ----
+const TK={};   // per unit: {nom,df,rate,day,base,t0,run,last,upd,rcv,shown,el,txt}
+const isNtsc=fps=>Math.abs(fps-Math.round(fps))>0.01;
+const nomOf=fps=>Math.round(fps),realOf=fps=>isNtsc(fps)?Math.round(fps)*1000/1001:fps;
+const dropOf=nom=>nom>=60?4:2;
+function tcParse(t){const m=/^(\d\d)[:;.](\d\d)[:;.](\d\d)[:;.,](\d\d)$/.exec(String(t).trim());return m?{h:+m[1],m:+m[2],s:+m[3],f:+m[4]}:null}
+function tcToFrames(p,nom,df){const mins=p.h*60+p.m;let n=(mins*60+p.s)*nom+p.f;if(df)n-=dropOf(nom)*(mins-Math.floor(mins/10));return n}
+function framesToTc(n,nom,df){
+  if(df){const d=dropOf(nom),per10=nom*600-d*9,perMin=nom*60-d,D=Math.floor(n/per10),M=n%per10;n+=d*9*D+(M>d?d*Math.floor((M-d)/perMin):0)}
+  const f=n%nom;let t=Math.floor(n/nom);const s=t%60;t=Math.floor(t/60);
+  const m=t%60,h=Math.floor(t/60)%24,z=v=>String(v).padStart(2,'0');
+  return `${z(h)}:${z(m)}:${z(s)}${df?';':':'}${z(f)}`}
+const dayOf=(nom,df)=>tcToFrames({h:23,m:59,s:59,f:nom-1},nom,df)+1;
+const tcText=(k,fr)=>framesToTc(((fr%k.day)+k.day)%k.day,k.nom,k.df);
+const fmtFps=f=>String(+(+f).toFixed(3));
+function rateLabel(s){
+  if(!s.fps)return'rate ?';
+  const nt=isNtsc(s.fps)&&Math.round(s.fps)>=30;   // DF / NDF only exists at 29.97 and 59.94
+  return fmtFps(s.fps)+(nt?(s.drop_frame===true?' DF':s.drop_frame===false?' NDF':' ?'):'')}
+function rateTip(s,fp){
+  const how=!s.fps?'Frame rate unknown: choose "TC rate" for this unit in Settings so the timecode can count smoothly.'
+    :fmtFps(s.fps)+' fps, '+(s.drop_frame===true?'drop-frame (DF)':s.drop_frame===false?'non-drop (NDF)':'drop-frame setting unknown (choose "TC rate" in Settings)')
+     +' - '+(s.fps_source==='manual'?'set in Settings':'read from the unit ('+String(s.fps_source||'').replace(/^unit:/,'')+')');
+  return how+(fp?' · media free '+fp:'')}
+// Take a new poll sample: decide whether the timecode is running, and (re)anchor the local clock to it.
+function tcSample(n,s,b,p){
+  const nom=nomOf(s.fps),df=!!s.drop_frame&&isNtsc(s.fps)&&nom>=30,rate=realOf(s.fps),now=performance.now();
+  const fr=tcToFrames(p,nom,df);let k=TK[n];
+  if(k&&k.upd===s.updated){k.el=b;return}
+  if(!k||k.nom!==nom||k.df!==df||k.rate!==rate){TK[n]={nom,df,rate,day:dayOf(nom,df),base:fr,t0:now,rcv:now,run:false,last:fr,upd:s.updated,shown:fr,el:b};return}
+  let d=fr-k.last;if(d>k.day/2)d-=k.day;else if(d<-k.day/2)d+=k.day;
+  // Judge motion on the bridge's own clock (s.updated), so network jitter can't fool it: running = about 1 frame per frame-time.
+  const wall=s.updated-k.upd,ratio=wall>0?d/(wall*rate):0,run=d!==0&&ratio>0.7&&ratio<1.4;
+  if(run){
+    let dr=fr-(k.base+(now-k.t0)*rate/1000);if(dr>k.day/2)dr-=k.day;else if(dr<-k.day/2)dr+=k.day;
+    if(k.run&&Math.abs(dr)<=3)k.base+=dr/2;else{k.base=fr;k.t0=now;k.shown=fr}   // small drift: ease toward the unit; big jump: snap
+  }else{k.base=fr;k.t0=now}
+  k.run=run;k.last=fr;k.upd=s.updated;k.rcv=now;k.el=b;if(!run)k.shown=fr;
+}
+function tcUpdate(n,el,s,on){
+  const b=$('[data-f=tc]',el);
+  $('.tc',el).classList.toggle('df',!!(on&&s.timecode&&s.fps&&s.drop_frame));
+  if(!on||!s.timecode){delete TK[n];b.textContent='--:--:--:--';return}
+  const p=s.fps?tcParse(s.timecode):null;
+  if(!p||p.f>=nomOf(s.fps)){delete TK[n];b.textContent=s.timecode;return}   // rate unknown or doesn't fit: show what the unit sent
+  tcSample(n,s,b,p);const k=TK[n];b.textContent=k.txt=tcText(k,k.run?k.shown:k.last);
+}
+function tcTick(){
+  const now=performance.now(),stale=Math.max(5000,((cfg&&cfg.poll&&cfg.poll.interval)||1)*3000);
+  for(const n in TK){const k=TK[n];if(!k.run||!k.el||!k.el.isConnected)continue;
+    if(now-k.rcv>stale){k.run=false;k.shown=k.last;k.el.textContent=k.txt=tcText(k,k.last);continue}   // samples stopped arriving: don't run on blindly
+    let fr=Math.floor(k.base+(now-k.t0)*k.rate/1000);
+    const back=k.shown-fr;if(back>0&&back<=3)fr=k.shown;   // never step backwards after a small correction
+    k.shown=fr;const t=tcText(k,fr);if(k.txt!==t){k.txt=t;k.el.textContent=t}}
+  requestAnimationFrame(tcTick)}
+requestAnimationFrame(tcTick);
 const isPlay=t=>{t=String(t||'').toLowerCase();return /forward|play/.test(t)&&!/step|error|pause|\dx/.test(t)};
 function updateCard(n){
   const el=$(`.card[data-n="${CSS.escape(n)}"]`);if(!el)return;
   const d=devs.find(x=>x.name===n),s=stat[n]||{},watch=d.enabled||d.monitor,on=watch&&!!s.online,f=k=>$(`[data-f=${k}]`,el);
-  f('tc').textContent=on&&s.timecode?s.timecode:'--:--:--:--';
-  f('free').textContent=on&&s.free_percent!=null?'free '+s.free_percent+'%':'TC';
+  tcUpdate(n,el,s,on);
+  const rl=on&&s.timecode?rateLabel(s):'',fp=on&&s.free_percent!=null?s.free_percent+'%':'';
+  f('free').textContent=rl&&fp?rl+' · '+fp:rl||(fp?'free '+fp:'TC');
+  f('free').title=on?rateTip(s,fp):'';
   f('st').textContent=!watch?'Disabled':on?pretty(s.state)+(s.simulated?' (sim)':''):'OFFLINE';
   f('clip').textContent=on&&s.clip?s.clip:(s.system_name||'');
   f('clip').title=!on&&s.error?s.error:'';
@@ -248,9 +330,10 @@ function addRow(d={}){
   tr.innerHTML=`<td class="n"></td><td><input data-k="name"></td><td><input data-k="ip" placeholder="blank = off"></td>
     <td><input data-k="port" type="number" min="1" max="65535"></td>
     <td><input data-k="password" type="password" autocomplete="new-password"></td>
+    <td><select data-k="tcrate"><option value="auto">Auto</option><option value="23.976">23.976</option><option value="24">24</option><option value="25">25</option><option value="29.97-df">29.97 DF</option><option value="29.97-ndf">29.97 NDF</option><option value="30">30</option><option value="50">50</option><option value="59.94-df">59.94 DF</option><option value="59.94-ndf">59.94 NDF</option><option value="60">60</option></select></td>
     <td><select data-k="mode"><option value="enabled">Control</option><option value="monitor">Monitor only</option><option value="off">Off</option></select></td><td><button class="x" title="Remove">✕</button></td>`;
   const v=k=>$(`[data-k=${k}]`,tr);
-  v('name').value=d.name||'';v('ip').value=d.ip||'';v('port').value=d.port||80;
+  v('name').value=d.name||'';v('ip').value=d.ip||'';v('port').value=d.port||80;v('tcrate').value=d.tc_rate||'auto';
   v('mode').value=d.enabled===false?(d.monitor?'monitor':'off'):'enabled';v('password').placeholder=d.has_password?'(unchanged)':'';
   if(d.has_password!==undefined)tr.dataset.orig=d.name;
   $('.x',tr).onclick=()=>{tr.remove();syncCount()};
@@ -266,6 +349,17 @@ function buildSettings(){
 }
 for(let i=1;i<=MAX;i++)$('#count').add(new Option(i+(i>1?' units':' unit'),i));
 const nextName=()=>{const used=new Set($$('#rows [data-k=name]').map(i=>i.value.trim().toLowerCase()));let i=1;while(used.has('kp'+i))i++;return'KP'+i};
+// IP check: blank is fine; digits-and-dots must be a real IPv4 (4 numbers 0-255, no leading zeros); otherwise IPv6 or a hostname.
+function ipProblem(v){
+  v=v.trim();if(!v)return'';v=v.replace(/^\[|\]$/g,'');if(!v)return'Not a valid IP address or hostname';
+  if(/^[0-9.]+$/.test(v)){
+    const o=v.split('.');
+    if(o.length!==4||o.some(x=>x===''))return'An IPv4 address needs four numbers separated by dots, like 192.168.1.101';
+    const bad=o.find(x=>+x>255);if(bad!==undefined)return bad+' is not valid: each number must be 0-255';
+    const z=o.find(x=>x.length>1&&x[0]==='0');if(z!==undefined)return'Remove the leading zero in "'+z+'" (e.g. 010 should be 10)';
+    return''}
+  if(v.includes(':'))return/^[0-9a-fA-F:.]+$/.test(v)?'':'Not a valid IPv6 address';
+  return/^[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?(\.[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*$/.test(v)?'':'Not a valid IP address or hostname'}
 const ipKey=(ip,port)=>ip.trim().replace(/^\[|\]$/g,'').toLowerCase()+':'+(+port||80);
 const rowName=tr=>$('[data-k=name]',tr).value.trim()||'(unnamed)';
 // Rows whose IP:port repeats an earlier row. The first row using an IP keeps it.
@@ -282,8 +376,8 @@ function markRows(){
     const ipEl=$('[data-k=ip]',tr),m=$('[data-k=mode]',tr),blank=!ipEl.value.trim();
     if(blank){if(!m.disabled&&m.value!=='off')tr.dataset.prev=m.value;m.value='off';m.disabled=true;m.title='No IP address: unit is Off'}
     else if(m.disabled){m.disabled=false;m.title='';m.value=tr.dataset.prev||'enabled'}
-    ipEl.classList.remove('dup');ipEl.title=''});
-  findDups().forEach(({tr,first,ip})=>{const e=$('[data-k=ip]',tr);e.classList.add('dup');
+    const pr=ipProblem(ipEl.value);ipEl.classList.toggle('dup',!!pr);ipEl.title=pr});
+  findDups().forEach(({tr,first,ip})=>{const e=$('[data-k=ip]',tr);if(e.title)return;e.classList.add('dup');
     e.title=`Same IP as ${rowName(first)} (${ip}). It will be cleared and this unit set to Off on Save & apply.`})}
 $('#rows').addEventListener('input',markRows);
 function syncCount(){
@@ -302,12 +396,12 @@ $('#add').onclick=()=>{if($$('#rows tr').length>=MAX)return toast('Maximum is '+
 async function saveConfig(){
   const rows=$$('#rows tr');
   const devices=rows.map(tr=>{const v=k=>$(`[data-k=${k}]`,tr);
-    return{name:v('name').value.trim(),ip:v('ip').value.trim(),port:+v('port').value||80,enabled:v('mode').value==='enabled',monitor:v('mode').value==='monitor',password:v('password').value,orig:tr.dataset.orig||undefined}});
+    return{name:v('name').value.trim(),ip:v('ip').value.trim(),port:+v('port').value||80,enabled:v('mode').value==='enabled',monitor:v('mode').value==='monitor',tc_rate:v('tcrate').value,password:v('password').value,orig:tr.dataset.orig||undefined}});
   const names=devices.map(d=>d.name.toLowerCase());
   if(!devices.length||devices.length>MAX)return toast('Use between 1 and '+MAX+' units',true);
   if(devices.some(d=>!d.name)||new Set(names).size!==names.length)return toast('Every unit needs a unique name',true);
-  const badIp=devices.find(d=>d.ip&&/[\s\/@?#]/.test(d.ip)),badPort=devices.find(d=>!Number.isInteger(d.port)||d.port<1||d.port>65535);
-  if(badIp)return toast(badIp.name+': enter a plain IP address or hostname (no http://, slashes or port), or leave it blank',true);
+  const badIp=devices.find(d=>d.ip&&(/[\s\/@?#]/.test(d.ip)||ipProblem(d.ip))),badPort=devices.find(d=>!Number.isInteger(d.port)||d.port<1||d.port>65535);
+  if(badIp)return toast(badIp.name+': '+(ipProblem(badIp.ip)||'enter a plain IP address or hostname (no http://, slashes or port)')+', or leave it blank',true);
   if(badPort)return toast(badPort.name+': port must be 1-65535',true);
   // Same IP on more than one unit: report it, but let the user carry on. Later repeats are blanked and set to Off.
   const dups=findDups();
@@ -323,6 +417,42 @@ async function saveConfig(){
   catch(e){toast(e.message,true)}
 }
 $('#save').onclick=$('#saveTop').onclick=saveConfig;
+
+// ---- network access (bridge listen address + token) ----
+let net=null;
+async function loadNet(){
+  try{net=await api('/api/network')}catch(e){net=null}
+  if(!net){$('#netSet').style.display='none';return}
+  $('#netSet').style.display='';
+  const box=$('#lan'),t=$('#netToken'),lock=!net.editable;
+  box.checked=net.lan_access;box.disabled=lock||net.host_locked;
+  t.value='';t.type='password';$('#tokShow').textContent='Show';
+  t.disabled=$('#tokGen').disabled=lock||net.token_locked;
+  $('#netApply').disabled=lock||(net.host_locked&&net.token_locked);
+  t.placeholder=net.token_set?'set - type to change':'8+ characters, no spaces';
+  const n=[];
+  if(net.host_locked)n.push('Listen address was set with --host on the command line.');
+  if(net.token_locked)n.push('Token comes from the command line / KIPRO_TOKEN.');
+  if(net.lan_access&&net.urls.length)n.push('Other computers browse to: '+net.urls.join('   '));
+  $('#netNote').textContent=n.join(' ')||'Off = only this computer can open the page. Turning it on needs a token.'}
+$('#tokShow').onclick=()=>{const t=$('#netToken');t.type=t.type==='password'?'text':'password';$('#tokShow').textContent=t.type==='password'?'Show':'Hide'};
+$('#tokGen').onclick=()=>{const a=new Uint8Array(16),t=$('#netToken');crypto.getRandomValues(a);
+  t.value=[...a].map(x=>'abcdefghijkmnpqrstuvwxyz23456789'[x%32]).join('');t.type='text';$('#tokShow').textContent='Hide'};
+$('#netApply').onclick=async()=>{
+  if(!net)return;
+  const lan=$('#lan').checked,tk=$('#netToken').value.trim();
+  if(lan&&!net.token_set&&!tk)return toast('Enter or generate a token before turning on network access',true);
+  if(tk&&(tk.length<8||tk.length>128||/\s/.test(tk)))return toast('Token must be 8-128 characters with no spaces',true);
+  if(lan===net.lan_access&&!tk)return toast('Nothing to change');
+  const remote=!['localhost','127.0.0.1','::1','[::1]'].includes(location.hostname);
+  if(lan&&!net.lan_access&&!confirm('Turn on network access?\n\nAnyone on your network who has the token can start and stop recordings on every unit. The connection is not encrypted, so use it on a trusted network only.'))return;
+  if(!lan&&net.lan_access&&remote&&!confirm('This browser is connected from another computer. Turning network access off will disconnect it.\n\nContinue?'))return;
+  try{
+    await api('/api/network',{method:'PUT',body:JSON.stringify({lan_access:lan,token:tk||undefined})});
+    if(tk){token=tk;sessionStorage.setItem('kipro-token',tk)}
+    toast(lan?'Network access on - restarting the listener…':'Network access off - restarting the listener…');
+    setTimeout(loadNet,2000)}
+  catch(e){toast(e.message,true)}};
 
 function closed(){
   gone=true;if(es)es.close();
@@ -347,6 +477,8 @@ function connect(){
   es.addEventListener('snapshot',e=>{const j=JSON.parse(e.data);Object.assign(stat,j.statuses);live=j.live;renderMode();devs.forEach(d=>updateCard(d.name))});
   es.addEventListener('status',e=>{const j=JSON.parse(e.data);stat[j.device]=j.status;updateCard(j.device)});
   es.addEventListener('mode',e=>setLive(JSON.parse(e.data).live));
+  es.addEventListener('result',e=>cmdResult(JSON.parse(e.data)));
+  es.addEventListener('command',e=>{const j=JSON.parse(e.data);if(j.id)cmdDone(j.id)});
   es.addEventListener('reload',()=>setTimeout(loadAll,400));
 }
 let restored=false;
@@ -363,7 +495,7 @@ async function loadAll(){
     const[d,c]=await Promise.all([api('/api/devices'),api('/api/config')]);
     devs=d.devices;stat={};devs.forEach(x=>stat[x.name]=x.status);cfg=c;live=c.live;
     [...sel].forEach(n=>{if(!devs.some(x=>x.name===n&&x.enabled))sel.delete(n)});
-    await restoreMode();buildGrid();buildSettings();renderMode();connect();
+    await restoreMode();buildGrid();buildSettings();renderMode();connect();loadNet();
   }catch(e){if(gone)return;toast('Cannot reach the bridge: '+e.message,true);setTimeout(loadAll,5000)}
 }
 applyPrefs();loadAll();

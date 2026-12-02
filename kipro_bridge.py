@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""NT REST/API multi KI PRO Controller (AJA) by นวปฎล ทับคำ v 1.2
+"""NT REST/API multi KI PRO Controller (AJA) by นวปฎล ทับคำ  v 1.5
 kipro_bridge.py - the whole Ki Pro controller in one file (Python 3.8+, standard library only).
 
     python kipro_bridge.py --init                       # write an example devices.json
@@ -14,10 +14,12 @@ KiPro (one unit), ACTIONS (command catalogue), Fleet (groups, parallel commands,
 events), Bridge (HTTP + Server-Sent Events). Use it as a library with `import kipro_bridge`.
 
 HTTP API: GET /api/health /devices /groups /status[?refresh=1] /actions /config /events (SSE);
-POST /api/command {"action", "targets" | "group" | "all", "args"}; POST /api/mode {"live"};
-PUT /api/config {"devices": [...], "interval": 1.0}; POST /api/shutdown.
+POST /api/command {"action", "targets" | "group" | "all", "args", "wait": false, "id"}; POST /api/mode {"live"};
+PUT /api/config {"devices": [...], "interval": 1.0}; POST /api/shutdown;
+GET/PUT /api/network {"lan_access": true, "token": "..."} (listen on 0.0.0.0 / 127.0.0.1).
 """
 import argparse
+import contextlib
 import hmac
 import http.client
 import ipaddress
@@ -53,10 +55,59 @@ _HOST_RE = re.compile(r"^(?=.{1,253}$)[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])
                       r"(\.[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*$")
 
 
+TOKEN_MIN = 8
+
+
+def valid_token(value: Any) -> bool:
+    """A bridge token: 8-128 printable ASCII characters, no spaces."""
+    return (isinstance(value, str) and TOKEN_MIN <= len(value) <= 128
+            and all(33 <= ord(c) <= 126 for c in value))
+
+
+def parse_network(cfg: Dict[str, Any]) -> Dict[str, Any]:
+    """The optional "network" block of the config: {"lan_access": bool, "token": str}."""
+    net = cfg.get("network", {})
+    if not isinstance(net, dict):
+        raise ConfigError("'network' must be an object")
+    extra = set(net) - {"lan_access", "token"}
+    if extra:
+        raise ConfigError(f"network: unknown key(s): {', '.join(sorted(extra))}")
+    lan, token = net.get("lan_access", False), net.get("token") or ""
+    if not isinstance(lan, bool):
+        raise ConfigError("network.lan_access must be true or false")
+    if token and not valid_token(token):
+        raise ConfigError(f"network.token must be {TOKEN_MIN}-128 characters with no spaces")
+    return {"lan_access": lan, "token": token}
+
+
+def _lan_ips() -> List[str]:
+    """This computer's likely LAN addresses (for showing the user where to browse to)."""
+    ips: List[str] = []
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sk:
+            sk.connect(("192.0.2.1", 9))                # sends nothing; just picks the outgoing interface
+            ips.append(sk.getsockname()[0])
+    except OSError:
+        pass
+    try:
+        for ip in socket.gethostbyname_ex(socket.gethostname())[2]:
+            if ip not in ips and not ip.startswith("127."):
+                ips.append(ip)
+    except OSError:
+        pass
+    return ips
+
+
+_NUMERIC_RE = re.compile(r"^[0-9.]+$")
+_IPV4_RE = re.compile(r"^(?:(?:25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])\.){3}(?:25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])$")
+
+
 def valid_host(value: Any) -> bool:
     """True for an IPv4/IPv6 literal or a plain DNS hostname (no scheme, path, port or credentials)."""
     if not isinstance(value, str):
         return False
+    if _NUMERIC_RE.match(value):                 # looks like a dotted IPv4: it must really be one
+        return bool(_IPV4_RE.match(value))       # 4 octets, 0-255, no leading zeros (010 is ambiguous octal)
     try:
         ipaddress.ip_address(value.strip("[]"))
         return True
@@ -140,6 +191,43 @@ EXPECTED_STATE = {
 
 MEDIA_MODES = {"0": "record", "1": "lan"}   # eParamID_MediaState
 
+# Timecode rate a unit can be pinned to in Settings ("auto" = read it from the unit).
+# value -> (frames per second, drop-frame). Drop-frame only exists at 29.97 and 59.94.
+TC_RATES: Dict[str, Optional[Tuple[float, bool]]] = {
+    "auto": None,
+    "23.976": (23.976, False), "24": (24.0, False), "25": (25.0, False),
+    "29.97-df": (29.97, True), "29.97-ndf": (29.97, False), "30": (30.0, False),
+    "50": (50.0, False),
+    "59.94-df": (59.94, True), "59.94-ndf": (59.94, False), "60": (60.0, False),
+}
+_RATE_RE = re.compile(r"(?<![\d.])(23\.976|23\.98|29\.97|47\.95|59\.94|24|25|30|48|50|60)(?!\d|\.\d)")
+_RATE_VALUE = {"23.976": 23.976, "23.98": 23.976, "29.97": 29.97, "47.95": 47.952, "59.94": 59.94,
+               "24": 24.0, "25": 25.0, "30": 30.0, "48": 48.0, "50": 50.0, "60": 60.0}
+_TC_DF_SEP = re.compile(r"\d[;.]\d\d$")      # 00:00:00;00 - the semicolon (or dot) marks drop-frame
+
+
+def _parse_rate(text: Any) -> Optional[float]:
+    """Frame rate named in a unit's format label, e.g. '1080p 29.97' -> 29.97, '1080i 59.94' -> 29.97."""
+    t = str(text or "")
+    m = _RATE_RE.search(t)
+    if m:
+        fps = _RATE_VALUE[m.group(1)]
+        if fps >= 47 and re.search(r"\d{3,4}\s*i(?![a-z])", t, re.I):     # interlaced: the number is the field rate
+            fps = round(fps / 2, 3)
+        return fps
+    low = t.lower()
+    return 29.97 if re.search(r"\bntsc\b", low) else 25.0 if re.search(r"\bpal\b", low) else None
+
+
+def _parse_df(label: Any, raw: Any) -> Optional[bool]:
+    """Read a drop-frame on/off setting from its label ('Drop Frame', 'Non-Drop', 'On'...) or raw value."""
+    t = str(label or "").lower()
+    if re.search(r"non.?drop|\bndf\b|\boff\b|disable|\bno\b", t):
+        return False
+    if re.search(r"drop|\bdf\b|\bon\b|enable|\byes\b", t):
+        return True
+    return {"1": True, "true": True, "0": False, "false": False}.get(str(raw).strip().lower())
+
 # ========================================================================
 # models: Status
 # ========================================================================
@@ -156,6 +244,9 @@ class Status:
     free_percent: Optional[int] = None
     system_name: Optional[str] = None
     media_mode: Optional[str] = None     # "record" (play/record) | "lan" (data)
+    fps: Optional[float] = None          # timecode frame rate (23.976, 25, 29.97, ...) if known
+    drop_frame: Optional[bool] = None    # True = DF, False = NDF, None = unknown
+    fps_source: Optional[str] = None     # "manual" | "unit:<param id>" - where fps came from
     error: Optional[str] = None          # why the unit is offline
     simulated: bool = False              # True when shown from dry-run simulation
     updated: float = 0.0                 # unix time of this snapshot
@@ -220,7 +311,8 @@ _OPENER = urllib.request.build_opener(_NoRedirect, urllib.request.ProxyHandler({
 
 class KiPro:
     def __init__(self, name: str, ip: str, port: int = 80, timeout: float = 3.0,
-                 password: Optional[str] = None, enabled: bool = True, monitor: bool = False):
+                 password: Optional[str] = None, enabled: bool = True, monitor: bool = False,
+                 tc_rate: str = "auto"):
         if not isinstance(name, str) or not _NAME_RE.match(name):
             raise ValueError(f"invalid unit name {name!r} (1-40 characters, no control characters or <>\"'&)")
         ip = ip.strip() if isinstance(ip, str) else ip
@@ -231,6 +323,10 @@ class KiPro:
         timeout = float(timeout)
         if not (math.isfinite(timeout) and 0.2 <= timeout <= 30):
             raise ValueError(f"{name}: timeout must be between 0.2 and 30 seconds")
+        tc_rate = str(tc_rate or "auto").strip().lower()
+        if tc_rate not in TC_RATES:
+            raise ValueError(f"{name}: tc_rate must be one of {', '.join(TC_RATES)}")
+        self.tc_rate = tc_rate
         # A unit with no IP address can never be contacted, so it is always Off (never enabled / monitored).
         self.enabled = ip != "" and enabled is not False and enabled not in (0, "false", "False")
         # monitor-only: polled and shown, but never sent a command (only meaningful when not enabled)
@@ -242,6 +338,8 @@ class KiPro:
         self._auth_lock = threading.Lock()     # guards login / cookie
         self._cookie: Optional[str] = None
         self._desc: Optional[Dict[str, dict]] = None
+        self._tb: Optional[Dict[str, Any]] = None                  # discovered frame-rate / drop-frame params
+        self._tb_cache: Tuple[Optional[float], Optional[bool], Optional[str]] = (None, None, None)
 
     def __repr__(self) -> str:
         return f"KiPro({self.name!r}, {self.ip}:{self.port})"
@@ -373,7 +471,8 @@ class KiPro:
         `matched` is True/False when the label could be compared with what the command
         should produce, or None when there's nothing to compare (e.g. 'ff', 'next').
         """
-        self.set(COMMAND_PARAM, TRANSPORT_COMMANDS[command])
+        with self.lock:                      # only the send is serialised; the read-back below must not
+            self.set(COMMAND_PARAM, TRANSPORT_COMMANDS[command])   # hold up a STOP sent a moment later
         want = EXPECTED_STATE.get(command)
         deadline = time.monotonic() + (patience if want else 0.0)
         time.sleep(settle)
@@ -390,6 +489,71 @@ class KiPro:
         self.set("UseCustomClipName", 1)
         return self.set_checked("CustomClipName", name)
 
+    # ------------------------------------------------------------ timecode rate
+    def _timebase_ids(self) -> Dict[str, Any]:
+        """Find the unit's frame-rate and drop-frame parameters by searching its own /desc.json."""
+        if self._tb is not None:
+            return self._tb
+        try:
+            descs = self.descriptors()
+        except KiProError:
+            return {"rate": [], "df": None}                # not cached: try again on the next refresh
+        scored: List[Tuple[int, str]] = []
+        dfid: Optional[str] = None
+        for pid, d in sorted(descs.items()):
+            hay = f"{pid} {d.get('param_name', '')}".lower()
+            if re.search(r"drop", hay) and not re.search(r"dropped|dropout", hay):
+                dfid = dfid or pid
+            elif re.search(r"frame.?rate|\bfps\b", hay):
+                scored.append((0, pid))
+            elif re.search(r"(record|system|timecode|tc).*(format|standard|rate)|(format|standard).*(record|system)", hay):
+                scored.append((1, pid))
+            elif re.search(r"format|standard", hay):
+                scored.append((2, pid))
+        self._tb = {"rate": [pid for _, pid in sorted(scored)][:12], "df": dfid}
+        return self._tb
+
+    def _param_label(self, pid: str, r: Dict[str, Any]) -> Optional[str]:
+        raw = r.get("value", r.get("raw"))
+        label = r.get("value_name") or self.enum_label(pid, raw)
+        if label is None and not (self.descriptors().get(pid, {}).get("enum_values")):
+            label = None if raw is None else str(raw)       # a plain numeric/text parameter
+        return label
+
+    def _read_timebase(self) -> Tuple[Optional[float], Optional[bool], Optional[str]]:
+        """(fps, drop_frame, source) as the unit itself reports them; any part may be None."""
+        ids = self._timebase_ids()
+        fps = df = src = None
+        for pid in list(ids["rate"]):
+            try:
+                fps = _parse_rate(self._param_label(pid, self.get(pid)))
+            except KiProError:
+                continue
+            if fps:
+                src, ids["rate"] = f"unit:{pid}", [pid]      # remember the one that worked
+                break
+        if ids["df"]:
+            try:
+                r = self.get(ids["df"])
+                df = _parse_df(self._param_label(ids["df"], r), r.get("value", r.get("raw")))
+            except KiProError:
+                pass
+        return fps, df, src
+
+    def timebase(self, tc: Optional[str], refresh: bool) -> Tuple[Optional[float], Optional[bool], Optional[str]]:
+        """Frame rate and drop-frame flag for the timecode display: manual setting, else the unit's own."""
+        manual = TC_RATES.get(self.tc_rate)
+        if manual:
+            return manual[0], manual[1], "manual"
+        if refresh:
+            self._tb_cache = self._read_timebase()
+        fps, df, src = self._tb_cache
+        if tc and _TC_DF_SEP.search(tc):
+            df = True                                        # a ';' in the timecode is proof of drop-frame
+        if fps is not None and round(fps, 2) not in (29.97, 59.94):
+            df = False                                       # drop-frame only exists at 29.97 / 59.94
+        return fps, df, src
+
     def snapshot(self, previous: Optional[Status] = None, slow: bool = True) -> Status:
         """Read the unit's current status.
 
@@ -399,9 +563,12 @@ class KiPro:
         """
         raw, label = self.state_parts()
         tc = self.value("DisplayTimecode")
+        fresh = slow or previous is None or not previous.online
+        fps, df, fps_src = self.timebase(None if tc is None else str(tc), fresh)
         st = Status(name=self.name, online=True, state=label, state_raw=raw,
-                    timecode=None if tc is None else str(tc), updated=time.time())
-        if slow or previous is None or not previous.online:
+                    timecode=None if tc is None else str(tc), fps=fps, drop_frame=df, fps_source=fps_src,
+                    updated=time.time())
+        if fresh:
             clip, sysname = self.value("CurrentClip"), self.value("SysName")
             st.clip = None if clip is None else str(clip)
             st.free_percent = _to_int(self.value("CurrentMediaAvailable"))
@@ -635,6 +802,7 @@ class Fleet:
         self.offline_interval = offline_interval
         self._status: Dict[str, Status] = {}
         self._lock = threading.Lock()
+        self._cmd_slots = threading.BoundedSemaphore(16)     # background commands in flight at once
         self._subs: set = set()
         self._stop = threading.Event()
         self._threads: List[threading.Thread] = []
@@ -656,7 +824,7 @@ class Fleet:
             cfg = source
         if not isinstance(cfg, dict):
             raise ConfigError("config must be a JSON object")
-        allowed = {"name", "ip", "port", "timeout", "password", "enabled", "monitor"}
+        allowed = {"name", "ip", "port", "timeout", "password", "enabled", "monitor", "tc_rate"}
         raw_devices = cfg.get("devices", [])
         if not isinstance(raw_devices, list):
             raise ConfigError("'devices' must be a list")
@@ -732,7 +900,7 @@ class Fleet:
     # ------------------------------------------------------------ commands
     def perform(self, action: str, args: Optional[Dict[str, Any]] = None,
                 names: Optional[Sequence[str]] = None, group: Optional[str] = None,
-                publish: bool = True) -> Dict[str, Result]:
+                publish: bool = True, tag: Optional[str] = None, stream: bool = False) -> Dict[str, Result]:
         """Run an action (see actions.ACTIONS) on the selected units, in parallel.
 
         One unit failing never stops the others: you get a Result per unit.
@@ -744,13 +912,14 @@ class Fleet:
         clean = act.validate(args or {})
         devices = self.select(names, group)
 
-        def run_one(dev: KiPro) -> Result:
+        def do_one(dev: KiPro) -> Result:
             if not dev.enabled and not (dev.monitor and act.name in READ_ONLY):
                 return Result(False, error=f"{dev.name}: unit is " +
                               ("monitor-only (no commands)" if dev.monitor else "disabled"))
             if not self.live and act.name not in READ_ONLY:
                 return self._simulate(dev, act.name)
-            with dev.lock:
+            # Transport commands take the unit's lock themselves, just around the send.
+            with (contextlib.nullcontext() if act.name in TRANSPORT_COMMANDS else dev.lock):
                 try:
                     return Result(True, act.run(dev, clean))
                 except KiProError as exc:
@@ -758,13 +927,47 @@ class Fleet:
                 except Exception as exc:  # a bug or odd reply from one unit must not sink the batch
                     return Result(False, error=f"{type(exc).__name__}: {exc}")
 
+        def run_one(dev: KiPro) -> Result:
+            res = do_one(dev)
+            if stream:        # tell the browser about this unit now, without waiting for the slowest one
+                self._publish({"type": "result", "id": tag, "action": action, "device": dev.name,
+                               "result": res.to_dict()})
+            return res
+
         with ThreadPoolExecutor(max_workers=len(devices)) as pool:
             futures = [(d.name, pool.submit(run_one, d)) for d in devices]
         results = {name: fut.result() for name, fut in futures}
         if publish:
-            self._publish({"type": "command", "action": action, "args": clean,
+            self._publish({"type": "command", "action": action, "args": clean, "id": tag,
                            "results": {n: r.to_dict() for n, r in results.items()}})
         return results
+
+    def perform_async(self, action: str, args: Optional[Dict[str, Any]] = None,
+                      names: Optional[Sequence[str]] = None, group: Optional[str] = None,
+                      tag: Optional[str] = None) -> List[str]:
+        """Start an action on the selected units and return at once with the unit names.
+
+        Bad actions / arguments / selections raise here, like perform(). Each unit's outcome is
+        published as a "result" event the moment that unit finishes (a slow or dead unit only
+        delays its own result), followed by one "command" event with every result.
+        """
+        act = ACTIONS.get(action)
+        if act is None:
+            raise ActionError(f"unknown action '{action}'")
+        act.validate(args or {})
+        targets = [d.name for d in self.select(names, group)]
+        if not self._cmd_slots.acquire(blocking=False):
+            raise FleetError("too many commands still in progress (a unit is not answering?) - wait a moment")
+
+        def work() -> None:
+            try:
+                self.perform(action, args, names=targets, tag=tag, stream=True)
+            except Exception:
+                log.exception("background %s failed", action)
+            finally:
+                self._cmd_slots.release()
+        threading.Thread(target=work, name=f"cmd-{action}", daemon=True).start()
+        return targets
 
     # ------------------------------------------------------------ dry run / config
     def _overlay(self, st: Status) -> Status:
@@ -803,6 +1006,8 @@ class Fleet:
                 e["password"] = d.password
             if d.timeout != 3.0:
                 e["timeout"] = d.timeout
+            if d.tc_rate != "auto":
+                e["tc_rate"] = d.tc_rate
             devices.append(e)
         return {"devices": devices, "groups": {g: list(m) for g, m in self.groups.items()},
                 "poll": {"interval": self.poll_interval, "slow_interval": self.slow_interval,
@@ -823,7 +1028,9 @@ class Fleet:
         with self._lock:
             st = self._overlay(st)
             self._status[dev.name] = st
-        if st.changed_from(prev):
+        # Every successful poll is published (not only changes): the browser counts frames between
+        # polls and needs to know whether the timecode advanced since the last sample.
+        if st.online or st.changed_from(prev):
             self._publish({"type": "status", "device": dev.name, "status": st.to_dict()})
         return st
 
@@ -969,7 +1176,9 @@ class Bridge:
                  static_dir: Optional[str] = None, allow_raw: bool = False,
                  keepalive: float = 15.0, config_path: Optional[str] = None,
                  exit_when_ui_closes: bool = False, exit_grace: float = 10.0,
-                 allowed_hosts: Sequence[str] = (), insecure: bool = False):
+                 allowed_hosts: Sequence[str] = (), insecure: bool = False,
+                 network: Optional[Dict[str, Any]] = None, host_locked: bool = False,
+                 token_locked: bool = False):
         self.fleet, self.host, self.port = fleet, host, port
         self.token, self.cors_origin, self.allow_raw = token or None, cors_origin, allow_raw
         self.static_dir = Path(static_dir or Path(__file__).with_name("index.html")).resolve()
@@ -980,12 +1189,15 @@ class Bridge:
         self.exit_reason = ""
         # Only a loopback-bound bridge may quit when its tab closes: a remote viewer closing
         # their tab must not shut down the machine that controls the units.
-        self.loopback = host in LOOPBACK
-        self.exit_when_ui_closes = exit_when_ui_closes and self.loopback
         self.exit_grace = exit_grace
-        # DNS-rebinding defence: with no token, only answer requests addressed to these hosts.
-        self.allowed_hosts = None if (self.token or insecure or not self.loopback) else \
-            {h.lower() for h in (*LOOPBACK, host, *allowed_hosts)}
+        self._ui_exit_wanted, self._extra_hosts, self.insecure = exit_when_ui_closes, tuple(allowed_hosts), insecure
+        # What the config file holds, and what the command line fixed (those can't be changed in the UI).
+        self.net_cfg = dict(network or {"lan_access": False, "token": ""})
+        self.host_locked, self.token_locked = host_locked, token_locked
+        self._cli_token = self.token if token_locked else None
+        self._handler: Any = None
+        self._exit_timer: Optional[threading.Timer] = None
+        self._apply_security()
         self._clients, self._ever_connected = 0, False
         self._clients_lock = threading.Lock()
         self._reload_lock = threading.Lock()
@@ -1013,6 +1225,101 @@ class Bridge:
         host = f"[{self.host}]" if ":" in self.host else self.host
         return f"http://{host}:{self.port}"
 
+    def _apply_security(self) -> None:
+        """Work out loopback-only behaviour from the current host and token."""
+        self.loopback = self.host in LOOPBACK
+        self.exit_when_ui_closes = self._ui_exit_wanted and self.loopback
+        if not self.loopback and self._exit_timer:
+            self._exit_timer.cancel()
+            self._exit_timer = None
+        # DNS-rebinding defence: with no token, only answer requests addressed to these hosts.
+        self.allowed_hosts = None if (self.token or self.insecure or not self.loopback) else \
+            {h.lower() for h in (*LOOPBACK, self.host, *self._extra_hosts)}
+
+    def _with_network(self, cfg: Dict[str, Any], net: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+        net = net if net is not None else self.net_cfg
+        out = dict(cfg)
+        out["network"] = {"lan_access": bool(net.get("lan_access"))}
+        if net.get("token"):
+            out["network"]["token"] = net["token"]
+        return out
+
+    def network_info(self) -> Dict[str, Any]:
+        lan = self.host not in LOOPBACK
+        return {"lan_access": lan, "host": self.host, "port": self.port, "token_set": bool(self.token),
+                "host_locked": self.host_locked, "token_locked": self.token_locked,
+                "editable": bool(self.config_path),
+                "urls": [f"http://{ip}:{self.port}/" for ip in _lan_ips()] if lan else []}
+
+    def set_network(self, lan_access: bool, token: Optional[str] = None) -> None:
+        """Save the network settings and move the listener (0.0.0.0 <-> 127.0.0.1) shortly afterwards."""
+        if not self.config_path:
+            raise ConfigError("bridge was started without a config file; settings are read-only")
+        with self._reload_lock:
+            if token:
+                if self.token_locked:
+                    raise ConfigError("the token was set on the command line / KIPRO_TOKEN; restart without it to change it here")
+                if not valid_token(token):
+                    raise ConfigError(f"token must be {TOKEN_MIN}-128 characters with no spaces")
+            cfg_token = token or self.net_cfg.get("token", "")
+            effective = self._cli_token or cfg_token
+            old_host = self.host
+            if self.host_locked:
+                if lan_access != (old_host not in LOOPBACK):
+                    raise ConfigError("the listen address was set with --host; restart without it to change it here")
+                new_host = old_host
+            else:
+                new_host = "0.0.0.0" if lan_access else "127.0.0.1"
+            if new_host not in LOOPBACK and not effective and not self.insecure:
+                raise ConfigError("set a token before turning on network access")
+            net = {"lan_access": new_host not in LOOPBACK, "token": cfg_token}
+            _write_private(self.config_path, json.dumps(self._with_network(self.fleet.to_config(), net), indent=2))
+            self.net_cfg, self.token, self.host = net, effective or None, new_host
+            self._apply_security()
+            job = (self._rebind, (new_host, old_host)) if new_host != old_host else (self._announce_reload, ())
+            t = threading.Timer(0.5, job[0], job[1])      # after this HTTP reply has gone out
+            t.daemon = True
+            t.start()
+
+    def _announce_reload(self) -> None:
+        self.fleet._publish({"type": "reload"})           # open pages reconnect (and pick up a new token)
+
+    def _rebind(self, new_host: str, old_host: str) -> None:
+        """Close the listening socket and open it again on another address, same port."""
+        if self.stopping.is_set() or self._server is None:
+            return
+        self._server.shutdown()
+        self._server.server_close()
+        server, last = None, None
+        for host in (new_host, old_host):
+            for _ in range(10):                           # Windows can take a moment to free the port
+                try:
+                    server = _Server((host, self.port), self._handler)
+                    break
+                except OSError as exc:
+                    last = exc
+                    time.sleep(0.3)
+            if server:
+                break
+        if not server:
+            print(f"error: cannot listen again on port {self.port}: {last}", file=sys.stderr)
+            self.request_exit("the listening port could not be reopened")
+            return
+        if host != new_host:                              # couldn't bind the new address: keep the old one
+            print(f"warning: could not listen on {new_host}:{self.port} ({last}); still on {old_host}", file=sys.stderr)
+            self.host = old_host
+            self.net_cfg["lan_access"] = old_host not in LOOPBACK
+            self._apply_security()
+            try:
+                _write_private(self.config_path, json.dumps(self._with_network(self.fleet.to_config()), indent=2))
+            except OSError:
+                pass
+        self._server = server
+        self._thread = threading.Thread(target=server.serve_forever, name="kipro-bridge", daemon=True)
+        self._thread.start()
+        print(f"Bridge now listening on {self.url}")
+        self._announce_reload()
+
     def start(self) -> None:
         """Start polling and serving in background threads."""
         bridge = self
@@ -1020,6 +1327,7 @@ class Bridge:
         class Handler(_Handler):
             pass
         Handler.bridge = bridge
+        self._handler = Handler
         # If the port is taken (e.g. another copy is running), try the next ones: 5556, 5557, 5558, ...
         wanted, last_exc = self.port, None
         for port in ([wanted] if wanted == 0 else range(wanted, min(wanted + PORT_TRIES, 65536))):
@@ -1045,7 +1353,7 @@ class Bridge:
             new = Fleet.from_config(cfg)              # raises ConfigError before anything changes
             new.live = self.fleet.live
             if self.config_path:
-                _write_private(self.config_path, json.dumps(cfg, indent=2))
+                _write_private(self.config_path, json.dumps(self._with_network(cfg), indent=2))
             old, self.fleet = self.fleet, new
             old._publish({"type": "reload"})          # tells open event streams to reconnect
             old.stop_polling()
@@ -1099,7 +1407,7 @@ class Bridge:
 
 class _Handler(BaseHTTPRequestHandler):
     bridge: Bridge
-    server_version = "KiProBridge/1.0"
+    server_version = "KiProBridge/1.5"
     timeout = 30            # a client that stalls mid-request can't hold a thread forever
 
     def log_message(self, fmt: str, *args: Any) -> None:
@@ -1225,6 +1533,8 @@ class _Handler(BaseHTTPRequestHandler):
                 ("POST", "/api/command"): self._command,
                 ("GET", "/api/config"): self._config_get,
                 ("PUT", "/api/config"): self._config_put,
+                ("GET", "/api/network"): self._network_get,
+                ("PUT", "/api/network"): self._network_put,
                 ("POST", "/api/mode"): self._mode,
                 ("POST", "/api/shutdown"): self._shutdown,
             }
@@ -1292,9 +1602,23 @@ class _Handler(BaseHTTPRequestHandler):
         args = body.get("args") or {}
         if not isinstance(args, dict):
             raise _HttpError(400, "'args' must be an object")
+        wait, tag = body.get("wait", True), body.get("id")
+        if not isinstance(wait, bool):
+            raise _HttpError(400, "'wait' must be true or false")
+        if tag is not None and not (isinstance(tag, str) and re.fullmatch(r"[\w.-]{1,64}", tag)):
+            raise _HttpError(400, "'id' must be 1-64 letters, digits, '.', '_' or '-'")
+        if not wait:
+            # Answer straight away; each unit's result arrives on the event stream as it finishes.
+            try:
+                units = self.bridge.fleet.perform_async(action, args, names=None if everyone else
+                                                        (targets or None), group=group, tag=tag)
+            except (ActionError, FleetError) as exc:
+                raise _HttpError(400, str(exc))
+            self._send_json(202, {"accepted": True, "action": action, "id": tag, "units": units})
+            return
         try:
             results = self.bridge.fleet.perform(action, args, names=None if everyone else
-                                                (targets or None), group=group)
+                                                (targets or None), group=group, tag=tag)
         except (ActionError, FleetError) as exc:
             raise _HttpError(400, str(exc))
         self._send_json(200, {"action": action, "ok": all(r.ok for r in results.values()),
@@ -1330,7 +1654,7 @@ class _Handler(BaseHTTPRequestHandler):
             if not isinstance(name, str) or not _NAME_RE.match(name):
                 raise _HttpError(400, f"unit {i + 1}: name must be 1-40 characters without control characters or <>\"'&")
             if not isinstance(ip, str) or (ip.strip() and not valid_host(ip.strip())):
-                raise _HttpError(400, f"{name}: IP address must be blank or a plain IP or hostname (no http://, path or port)")
+                raise _HttpError(400, f"{name}: IP address must be blank, a valid IPv4 address (four numbers 0-255, no leading zeros), or a hostname (no http://, path or port)")
             if isinstance(port, bool) or not isinstance(port, int) or not 1 <= port <= 65535:
                 raise _HttpError(400, f"{name}: port must be a whole number from 1 to 65535")
             if not isinstance(enabled, bool) or not isinstance(monitor, bool):
@@ -1352,6 +1676,11 @@ class _Handler(BaseHTTPRequestHandler):
             entry = {"name": name, "ip": ip, "port": port, "enabled": enabled}
             if monitor and not enabled:
                 entry["monitor"] = True
+            tc_rate = d.get("tc_rate", "auto")
+            if not isinstance(tc_rate, str) or tc_rate.strip().lower() not in TC_RATES:
+                raise _HttpError(400, f"{name}: tc_rate must be one of {', '.join(TC_RATES)}")
+            if tc_rate.strip().lower() != "auto":
+                entry["tc_rate"] = tc_rate.strip().lower()
             pw = d.get("password")
             if pw is not None and not isinstance(pw, str):
                 raise _HttpError(400, f"{name}: password must be text")
@@ -1380,6 +1709,24 @@ class _Handler(BaseHTTPRequestHandler):
         except OSError as exc:
             raise _HttpError(500, f"could not save the config file: {exc}")
         self._send_json(200, {"ok": True, "blanked": blanked})
+
+    def _network_get(self, query: Dict[str, Any]) -> None:
+        self._send_json(200, self.bridge.network_info())      # the token itself is never sent back
+
+    def _network_put(self, query: Dict[str, Any]) -> None:
+        body = self._read_json()
+        lan, token = body.get("lan_access"), body.get("token")
+        if not isinstance(lan, bool):
+            raise _HttpError(400, "'lan_access' must be true or false")
+        if token is not None and not isinstance(token, str):
+            raise _HttpError(400, "'token' must be text")
+        try:
+            self.bridge.set_network(lan, token.strip() if token else None)
+        except ConfigError as exc:
+            raise _HttpError(400, str(exc))
+        except OSError as exc:
+            raise _HttpError(500, f"could not save the config file: {exc}")
+        self._send_json(200, {**self.bridge.network_info(), "ok": True})
 
     def _mode(self, query: Dict[str, Any]) -> None:
         live = self._read_json().get("live")
@@ -1487,7 +1834,35 @@ EXAMPLE_CONFIG = {
                 {"name": "KP3", "ip": "192.168.1.103", "port": 80}],
     "groups": {"stage": ["KP1", "KP2"], "backup": ["KP3"]},
     "poll": {"interval": 1.0, "slow_interval": 5.0, "offline_interval": 5.0},
+    "network": {"lan_access": False},
 }
+
+
+def _show_timebase(dev: KiPro) -> None:
+    """--timebase: report which parameters the bridge uses for frame rate / drop-frame, and their values."""
+    print(f"[{dev.name} {dev.ip}]  tc_rate setting: {dev.tc_rate}")
+    ids = dev._timebase_ids()
+    if not ids["rate"] and not ids["df"]:
+        print("  no frame-rate or drop-frame parameter found in the unit's /desc.json (or it could not be read).\n"
+              "  Use --params to look for the right one, or set 'TC rate' for this unit in Settings.")
+        return
+    for pid in ids["rate"]:
+        try:
+            r = dev.get(pid)
+            label = dev._param_label(pid, r)
+            print(f"  rate candidate {pid}: value={r.get('value', r.get('raw'))!r} label={label!r} -> {_parse_rate(label)}")
+        except KiProError as exc:
+            print(f"  rate candidate {pid}: {exc}")
+    if ids["df"]:
+        try:
+            r = dev.get(ids["df"])
+            label = dev._param_label(ids["df"], r)
+            print(f"  drop-frame  {ids['df']}: value={r.get('value', r.get('raw'))!r} label={label!r} "
+                  f"-> {_parse_df(label, r.get('value', r.get('raw')))}")
+        except KiProError as exc:
+            print(f"  drop-frame  {ids['df']}: {exc}")
+    tc = dev.value("DisplayTimecode")
+    print(f"  DisplayTimecode: {tc!r}   result: {dev.timebase(None if tc is None else str(tc), True)}")
 
 
 def _describe(dev: KiPro, args: argparse.Namespace) -> None:
@@ -1517,7 +1892,9 @@ def main(argv: Optional[List[str]] = None) -> int:
     ap = argparse.ArgumentParser(prog="kipro_bridge.py", description="Web bridge for ganged control of AJA Ki Pro Ultra units.")
     ap.add_argument("--config", default=os.environ.get("KIPRO_CONFIG", "devices.json"),
                     help="devices file, editable from the UI (default: ./devices.json or $KIPRO_CONFIG)")
-    ap.add_argument("--host", default="127.0.0.1", help="use 0.0.0.0 to allow other computers")
+    ap.add_argument("--host", default=None,
+                    help="listen address; use 0.0.0.0 to allow other computers. Default: from the config's "
+                         "network.lan_access (Settings page), else 127.0.0.1. Giving it here locks it in the UI")
     ap.add_argument("--port", type=int, default=DEFAULT_PORT)
     ap.add_argument("--token", help="require this bearer token (or set $KIPRO_TOKEN)")
     ap.add_argument("--cors-origin", help="allow this browser origin (only if the UI is hosted elsewhere)")
@@ -1536,7 +1913,9 @@ def main(argv: Optional[List[str]] = None) -> int:
     ap.add_argument("--init", action="store_true", help="write an example devices.json and exit")
     ap.add_argument("--params", nargs="?", const="", metavar="FILTER", help="list a unit's parameters and exit")
     ap.add_argument("--enum", metavar="PARAM", help="show a parameter's enum values and exit")
-    ap.add_argument("--unit", metavar="NAME", help="unit for --params/--enum (default: first)")
+    ap.add_argument("--timebase", action="store_true",
+                    help="show how a unit's frame rate / drop-frame setting is found, and what it reads as, then exit")
+    ap.add_argument("--unit", metavar="NAME", help="unit for --params/--enum/--timebase (default: first)")
     ap.add_argument("-v", "--verbose", action="store_true")
     args = ap.parse_args(argv)
     logging.basicConfig(level=logging.DEBUG if args.verbose else logging.WARNING)
@@ -1551,32 +1930,43 @@ def main(argv: Optional[List[str]] = None) -> int:
         if args.params is not None or args.enum:
             _describe(fleet.select([args.unit] if args.unit else None)[0], args)
             return 0
+        if args.timebase:
+            _show_timebase(fleet.select([args.unit] if args.unit else None)[0])
+            return 0
     except (ConfigError, FleetError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2
     if len(fleet.devices) > MAX_UNITS:
         print(f"error: at most {MAX_UNITS} units are supported", file=sys.stderr)
         return 2
-    token = args.token or os.environ.get("KIPRO_TOKEN")
-    if args.host not in LOOPBACK and not token:
+    try:
+        net = parse_network(json.loads(Path(args.config).read_text(encoding="utf-8")))
+    except (ConfigError, ValueError, OSError) as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
+    cli_token = args.token or os.environ.get("KIPRO_TOKEN")
+    token = cli_token or net["token"] or None
+    host = args.host if args.host is not None else ("0.0.0.0" if net["lan_access"] else "127.0.0.1")
+    if host not in LOOPBACK and not token:
         if not args.allow_insecure:
             print("error: refusing to listen on a non-local address without a token; anyone who can reach "
                   "this port could control your Ki Pros.\nSet $KIPRO_TOKEN (preferred over --token, which "
-                  "shows in the process list) or pass --allow-insecure.", file=sys.stderr)
+                  "shows in the process list), put a token in the config's \"network\" block, or pass --allow-insecure.", file=sys.stderr)
             return 2
         print("WARNING: listening on a non-local address without a token.", file=sys.stderr)
     fleet.live = args.live                      # the bridge starts in DRY RUN unless --live is given
-    bridge = Bridge(fleet, args.host, args.port, token=token, cors_origin=args.cors_origin,
+    bridge = Bridge(fleet, host, args.port, token=token, cors_origin=args.cors_origin,
                     static_dir=args.ui, allow_raw=args.allow_raw, config_path=args.config,
                     exit_when_ui_closes=not args.keep_running, exit_grace=args.exit_grace,
-                    allowed_hosts=args.allowed_host, insecure=args.allow_insecure)
+                    allowed_hosts=args.allowed_host, insecure=args.allow_insecure,
+                    network=net, host_locked=args.host is not None, token_locked=bool(cli_token))
     try:
         bridge.start()
     except OSError as exc:
-        print(f"error: cannot listen on {args.host}:{args.port}-{args.port + PORT_TRIES - 1}: {exc}\n"
+        print(f"error: cannot listen on {host}:{args.port}-{args.port + PORT_TRIES - 1}: {exc}\n"
               "(use --port to pick a different range)", file=sys.stderr)
         return 2
-    shown = "127.0.0.1" if args.host in ("0.0.0.0", "", "::") else args.host
+    shown = "127.0.0.1" if host in ("0.0.0.0", "", "::") else host
     url = f"http://{f'[{shown}]' if ':' in shown else shown}:{bridge.port}/"
     print(f"Bridge listening on {bridge.url}  ({len(fleet.devices)} units, token {'on' if token else 'off'}, "
           f"{'LIVE' if args.live else 'DRY RUN'}, raw access {'on' if args.allow_raw else 'off'})")
