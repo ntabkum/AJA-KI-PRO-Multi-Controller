@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>NAVA Multi KI PRO Controller v 1.5</title>
+<title>NAVA Multi KI PRO Controller v 1.5.1</title>
 <style>
 :root{--accent:#6fb6ff;--bg:#10243a;--panel:#1f3d5c;--card:#2a4d70;--pill:#33597f;--line:#4a79a3;--text:#e8f1fa;--mut:#9db8d1;--rec:#e5322d;--recdim:#6b1d22;--stop:#343c47;--amber:#6f5a12;--ink:#0d1b2b;--sel:#3ddc84;--selglow:#3ddc8499;--recglow:#e5322dbb;--recst:#ff8a85;--play:#2fd573;--playbg:#103d27;--playrow:#1b6b43;--playglow:#2fd57399;--playst:#8dffb9}
 [data-theme=graphite]{--accent:#c3cddb;--bg:#16181c;--panel:#24282e;--card:#2d323a;--pill:#3a404a;--line:#555d6a;--text:#eceff3;--mut:#9aa3af;--amber:#5e4b0e;--ink:#101215}
@@ -97,7 +97,7 @@ td.n::before{counter-increment:r;content:"UNIT " counter(r);font-weight:700;font
 <header class="hdr">
   <div class="logo" aria-hidden="true"><svg viewBox="0 0 32 32" fill="none"><circle cx="16" cy="16" r="12.5" stroke="var(--accent)" stroke-width="2.2"/><circle cx="16" cy="16" r="6" fill="var(--rec)"/><path d="M16 1.5v5M16 25.5v5M1.5 16h5M25.5 16h5" stroke="var(--accent)" stroke-width="2" stroke-linecap="round"/></svg></div>
   <div class="ttl"><h1><b>NAVA</b>Multi KI PRO Controller</h1><small>AJA Ki Pro &middot; ganged recording control</small></div>
-  <span class="ver">v 1.5</span>
+  <span class="ver">v 1.5.1</span>
   <span class="hsp"></span>
   <span class="chip" id="modeChip"><i></i><span>Dry run</span></span>
 </header>
@@ -231,6 +231,19 @@ async function cmd(action,targets){
   catch(e){cmdDone(id);toast(e.message,true)}
 }
 
+// GANG selection is shared through the bridge, so every open browser shows the same ticked units.
+let selPending=0;
+async function pushSel(){
+  selPending++;
+  try{await api('/api/selection',{method:'POST',body:JSON.stringify({selected:[...sel]})})}
+  catch(e){toast('Could not share GANG selection: '+e.message,true)}
+  finally{selPending--}
+}
+function applySel(list){
+  if(selPending||!Array.isArray(list))return;           // our own change is still in flight: it wins
+  sel.clear();list.forEach(n=>{const d=devs.find(x=>x.name===n);if(d&&d.enabled)sel.add(n)});
+  syncChecks();devs.forEach(d=>updateCard(d.name))}
+
 function buildGrid(){
   const g=$('#grid');g.innerHTML='';Object.keys(TK).forEach(k=>delete TK[k]);
   devs.forEach(d=>{
@@ -243,7 +256,7 @@ function buildGrid(){
     $('[data-f=nm]',el).textContent=d.name;$('[data-f=ip]',el).textContent=d.ip||'no IP';
     $('input',el).checked=sel.has(d.name)&&d.enabled;
     $('input',el).disabled=!d.enabled;
-    $('input',el).onchange=e=>{if(!d.enabled){e.target.checked=false;sel.delete(d.name);return}e.target.checked?sel.add(d.name):sel.delete(d.name);updateCard(d.name);count()};
+    $('input',el).onchange=e=>{if(!d.enabled){e.target.checked=false;sel.delete(d.name);return}e.target.checked?sel.add(d.name):sel.delete(d.name);updateCard(d.name);count();pushSel()};
     $('.rec',el).onclick=()=>cmd('record',[d.name]);
     $('.stp',el).onclick=()=>cmd('stop',[d.name]);
     g.appendChild(el);updateCard(d.name);
@@ -329,8 +342,8 @@ function updateCard(n){
 }
 function count(){$('#selCount').textContent=`GANG UNITS (${sel.size} selected):`}
 function syncChecks(){$$('.card').forEach(c=>{const d=devs.find(x=>x.name===c.dataset.n),box=$('input',c);box.disabled=!d||!d.enabled;box.checked=!!d&&d.enabled&&sel.has(c.dataset.n);c.classList.toggle('selected',box.checked)});count()}
-$('#selAll').onclick=()=>{devs.filter(d=>d.enabled).forEach(d=>sel.add(d.name));syncChecks()};
-$('#clr').onclick=()=>{sel.clear();syncChecks()};
+$('#selAll').onclick=()=>{devs.filter(d=>d.enabled).forEach(d=>sel.add(d.name));syncChecks();pushSel()};
+$('#clr').onclick=()=>{sel.clear();syncChecks();pushSel()};
 $('#gRec').onclick=()=>cmd('record',[...sel]);
 $('#gStop').onclick=()=>cmd('stop',[...sel]);
 $('#allStop').onclick=()=>{const enabled=devs.filter(d=>d.enabled);if(!enabled.length)return;if(!confirm(`Stop all ${enabled.length} enabled machine(s)?\n\nThis will send STOP to every enabled machine.`))return;cmd('stop',enabled.map(d=>d.name));};
@@ -485,8 +498,9 @@ function connect(){
   es.onerror=()=>{clearTimeout(et);if(gone)return;
     if(es.readyState===2){et=setTimeout(loadAll,3000);return}   // closed by the server (e.g. bad token / too many streams)
     et=setTimeout(()=>{if(es.readyState!==1)toast('Lost connection to the bridge — retrying…',true)},4000)};
-  es.addEventListener('snapshot',e=>{const j=JSON.parse(e.data);Object.assign(stat,j.statuses);live=j.live;renderMode();devs.forEach(d=>updateCard(d.name))});
+  es.addEventListener('snapshot',e=>{const j=JSON.parse(e.data);Object.assign(stat,j.statuses);live=j.live;renderMode();applySel(j.selected);devs.forEach(d=>updateCard(d.name))});
   es.addEventListener('status',e=>{const j=JSON.parse(e.data);stat[j.device]=j.status;updateCard(j.device)});
+  es.addEventListener('selection',e=>applySel(JSON.parse(e.data).selected));
   es.addEventListener('mode',e=>setLive(JSON.parse(e.data).live));
   es.addEventListener('result',e=>cmdResult(JSON.parse(e.data)));
   es.addEventListener('command',e=>{const j=JSON.parse(e.data);if(j.id)cmdDone(j.id)});
@@ -505,7 +519,7 @@ async function loadAll(){
   try{
     const[d,c]=await Promise.all([api('/api/devices'),api('/api/config')]);
     devs=d.devices;stat={};devs.forEach(x=>stat[x.name]=x.status);cfg=c;live=c.live;
-    [...sel].forEach(n=>{if(!devs.some(x=>x.name===n&&x.enabled))sel.delete(n)});
+    sel.clear();(d.selected||[]).forEach(n=>{if(devs.some(x=>x.name===n&&x.enabled))sel.add(n)});
     await restoreMode();buildGrid();buildSettings();renderMode();connect();loadNet();
   }catch(e){if(gone)return;toast('Cannot reach the bridge: '+e.message,true);setTimeout(loadAll,5000)}
 }
