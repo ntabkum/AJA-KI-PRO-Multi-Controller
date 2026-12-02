@@ -36,7 +36,7 @@ button,input,select{font:inherit;color:var(--text)}
 .banner{margin:0 12px 10px;padding:10px;border-radius:8px;background:var(--amber);text-align:center;font-weight:700;border:1px solid #0003}
 .banner[hidden]{display:none}
 main{padding:0 12px 90px}
-.grid{display:grid;grid-template-columns:repeat(var(--cols,3),1fr);gap:12px}
+.grid{display:grid;grid-template-columns:repeat(var(--cols,3),minmax(0,1fr));gap:12px}.grid>*{min-width:0}
 @media(max-width:760px){.grid{grid-template-columns:1fr}}
 .card{position:relative;background:var(--panel);border-radius:12px;padding:12px 8px 1px;border:2px solid transparent}
 .card{transition:box-shadow .18s,border-color .18s;container-type:inline-size}
@@ -48,7 +48,7 @@ main{padding:0 12px 90px}
 .card.playing .st{color:var(--playst)}
 .card.playing.selected{border-color:var(--sel);box-shadow:0 0 0 3px var(--sel),0 0 18px 4px var(--playglow)}
 .card.selected .gang{background:var(--sel);color:#05210f}
-@container (max-width:400px){.row{grid-template-columns:96px 1fr 42px 42px;gap:6px}.tc b{font-size:14px}.nm,.st{font-size:14px}}
+@container (max-width:300px){.row{grid-template-columns:minmax(0,1fr) 42px 42px}.tc{grid-column:1/-1}}   /* very narrow card: timecode on its own line */
 .card.busy .st{animation:pulse 1s infinite}
 .card.offline,.card.disabled{opacity:.55}
 .card.disabled{filter:grayscale(1)}
@@ -56,17 +56,17 @@ main{padding:0 12px 90px}
 .rec:disabled,.stp:disabled{opacity:.45;cursor:not-allowed;box-shadow:none}
 .gang{position:absolute;top:0;left:10px;transform:translateY(-1px);background:var(--card);border-radius:0 0 8px 8px;padding:1px 9px;font-size:11px;font-weight:700;display:flex;gap:6px;align-items:center;cursor:pointer}
 .gang input{width:14px;height:14px;margin:0}
-.row{display:grid;grid-template-columns:135px 1fr 48px 48px;gap:8px;align-items:stretch;background:var(--card);border-radius:12px;padding:5px}
-.tc{box-sizing:border-box;height:31px;align-self:center;display:flex;flex-direction:column;justify-content:center;border:2px solid var(--line);border-radius:30px;padding:0 6px;text-align:center}
-.tc b{display:block;font:700 17px/1 ui-monospace,Consolas,monospace;letter-spacing:.02em}
+.row{display:grid;grid-template-columns:minmax(0,clamp(100px,38cqi,135px)) minmax(0,1fr) clamp(38px,11cqi,48px) clamp(38px,11cqi,48px);gap:clamp(4px,2cqi,8px);align-items:stretch;background:var(--card);border-radius:12px;padding:5px}
+.tc{min-width:0;overflow:hidden;box-sizing:border-box;height:31px;align-self:center;display:flex;flex-direction:column;justify-content:center;border:2px solid var(--line);border-radius:30px;padding:0 4px;text-align:center}
+.tc b{display:block;white-space:nowrap;font:700 clamp(12px,4.2cqi,16px)/1 ui-monospace,Consolas,monospace;letter-spacing:.02em}
 .tc small,.mut{color:var(--mut);font-size:11px}
 .tc small{display:block;font-size:10px;line-height:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .tc.df{border-color:var(--accent)}
-.mid{text-align:center;align-self:center}
-.nm{font-weight:700;font-size:16px}
-.st{font-weight:700;font-size:17px}
+.mid{text-align:center;align-self:center;min-width:0}
+.nm{font-weight:700;font-size:clamp(13px,4.6cqi,16px);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.st{font-weight:700;font-size:clamp(13px,4.8cqi,17px);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .recording .st{color:var(--recst)}
-.rec,.stp{border:0;border-radius:12px;font-size:22px;cursor:pointer;min-height:38px}
+.rec,.stp{border:0;border-radius:12px;font-size:clamp(16px,6cqi,22px);cursor:pointer;min-height:38px;min-width:0;padding:0}
 .rec{background:var(--recdim)}
 .recording .rec{background:var(--rec);color:#fff;box-shadow:0 0 14px var(--rec)}
 .stp{background:var(--stop)}
@@ -127,6 +127,7 @@ td.n::before{counter-increment:r;content:"UNIT " counter(r);font-weight:700;font
   </div>
   <div class="set">
     <label>UI THEME <select id="theme"><option value="blue">Blue Broadcast</option><option value="graphite">Graphite</option><option value="midnight">Midnight (OLED black)</option><option value="teal">Teal Studio</option><option value="daylight">Daylight (bright room)</option></select></label>
+    <label>UI SCALE <select id="uiscale"><option value="auto">Auto (fit window)</option><option value="0.75">75%</option><option value="0.9">90%</option><option value="1">100%</option><option value="1.25">125%</option><option value="1.5">150%</option><option value="2">200%</option></select></label>
     <label>CARD LAYOUT <select id="cols"><option value="1">1 column</option><option value="2">2 columns</option><option value="3">3 columns</option><option value="4">4 columns</option></select></label>
     <span class="mut">Preview immediately; saved in this browser. Cards wrap to as many rows as needed.</span>
   </div>
@@ -159,9 +160,9 @@ td.n::before{counter-increment:r;content:"UNIT " counter(r);font-weight:700;font
 <script>
 const $=(s,r=document)=>r.querySelector(s),$$=(s,r=document)=>[...r.querySelectorAll(s)];
 let token=sessionStorage.getItem('kipro-token')||'',devs=[],stat={},live=false,cfg=null,es=null;
-const sel=new Set(),MAX=24,THEMES=['blue','graphite','midnight','teal','daylight'],prefs=Object.assign({theme:'blue',cols:3,live:false},(()=>{try{return JSON.parse(localStorage.getItem('kipro-ui')||'{}')}catch{return{}}})());
+const sel=new Set(),MAX=24,THEMES=['blue','graphite','midnight','teal','daylight'],prefs=Object.assign({theme:'blue',cols:3,live:false,scale:'auto'},(()=>{try{return JSON.parse(localStorage.getItem('kipro-ui')||'{}')}catch{return{}}})());
 if(!THEMES.includes(prefs.theme))prefs.theme='blue';
-prefs.cols=[1,2,3,4].includes(+prefs.cols)?+prefs.cols:3;prefs.live=prefs.live===true;
+prefs.cols=[1,2,3,4].includes(+prefs.cols)?+prefs.cols:3;if(prefs.scale!=='auto'&&!(+prefs.scale>=.5&&+prefs.scale<=3))prefs.scale='auto';prefs.live=prefs.live===true;
 let gone=false;
 
 async function api(path,opts={},retried=false){
@@ -178,12 +179,21 @@ async function api(path,opts={},retried=false){
 let tt;function toast(m,bad){const t=$('#toast');t.textContent=m;t.className=(bad?'bad ':'')+'show';clearTimeout(tt);tt=setTimeout(()=>t.className='',4500)}
 const pretty=t=>t?String(t).replace(/_/g,' ').toLowerCase().replace(/(^|\s)\w/g,c=>c.toUpperCase()):'—';
 
-function applyPrefs(){document.documentElement.dataset.theme=prefs.theme;$('#grid').style.setProperty('--cols',prefs.cols);$('#theme').value=prefs.theme;$('#cols').value=prefs.cols}
+// UI scale: the whole page (cards, buttons, text, spacing) grows together. Auto = window width / 1920, never below 100%,
+// so a 1920 px window looks as it always did and wider windows get proportionally larger controls.
+const REF_W=1920;
+function applyScale(){
+  let z=prefs.scale==='auto'?Math.min(3,Math.max(1,window.innerWidth/REF_W)):+prefs.scale;
+  if(prefs.scale==='auto'&&window.innerWidth<=760)z=1;          // phone-sized windows keep the stacked layout as is
+  z=Math.round(z*100)/100;document.documentElement.style.zoom=z===1?'':z}
+let rsz=0;addEventListener('resize',()=>{cancelAnimationFrame(rsz);rsz=requestAnimationFrame(applyScale)});
+function applyPrefs(){applyScale();$('#uiscale').value=prefs.scale;document.documentElement.dataset.theme=prefs.theme;$('#grid').style.setProperty('--cols',prefs.cols);$('#theme').value=prefs.theme;$('#cols').value=prefs.cols}
 const store=()=>{try{localStorage.setItem('kipro-ui',JSON.stringify(prefs))}catch{}};
 function savePrefs(){store();applyPrefs()}
 function setLive(v){live=v;prefs.live=v;store();renderMode()}
 $('#theme').onchange=e=>{prefs.theme=e.target.value;savePrefs()};
 $('#cols').onchange=e=>{prefs.cols=+e.target.value;savePrefs()};
+$('#uiscale').onchange=e=>{prefs.scale=e.target.value;savePrefs()};
 function showTab(n){$$('.tab').forEach(x=>x.classList.toggle('on',x.dataset.tab===n));
   $('#control').hidden=$('#bar').hidden=n!=='control';$('#settings').hidden=n!=='settings';$('#saveTop').style.visibility=n==='settings'?'visible':'hidden'}
 $$('.tab').forEach(b=>b.onclick=()=>showTab(b.dataset.tab));
