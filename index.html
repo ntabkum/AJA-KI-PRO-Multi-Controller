@@ -28,7 +28,7 @@ button,input,select{font:inherit;color:var(--text)}
 @keyframes pulse{50%{opacity:.35}}
 @media(max-width:620px){.hdr{padding:10px 12px;gap:10px}.ttl h1{font-size:15px;letter-spacing:.03em;white-space:normal;line-height:1.15}.ttl small{display:none}.ver{margin-top:0;padding:1px 8px;font-size:11px}.logo{width:36px;height:36px}.chip{padding:4px 10px}}
 .tabs{display:flex;flex-wrap:wrap;justify-content:center;gap:12px;padding:10px}
-#saveTop{border-color:var(--sel)}#exitApp{border-color:var(--rec)}
+#saveTop{border-color:var(--sel);visibility:hidden}   /* shown only on the Settings tab (showTab sets it inline) */#exitApp{border-color:var(--rec)}
 .gone{padding:60px 20px;text-align:center;font-size:20px;font-weight:700}
 .tab,.btn{background:var(--panel);border:2px solid transparent;border-radius:8px;padding:10px 22px;font-weight:700;letter-spacing:.03em;cursor:pointer;text-transform:uppercase}
 .tab.on{border-color:var(--text)}
@@ -72,6 +72,8 @@ main{padding:0 12px 90px}
 .stp{background:var(--stop)}
 .rec:active,.stp:active{transform:scale(.95)}
 .foot{display:flex;gap:8px;justify-content:space-between;margin-top:4px}
+.foot .clip{flex:1 1 0;min-width:0;font-weight:800;font-size:13px}
+.foot .ip{flex:none;max-width:45%}
 .pill{background:var(--pill);border-radius:8px;padding:3px 10px;font-size:12px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-height:22px}
 .ip{font-weight:700;color:var(--text)}
 .bar{position:fixed;left:0;right:0;bottom:0;display:flex;gap:10px;align-items:center;padding:10px 12px;background:var(--ink);border-top:1px solid var(--line)}
@@ -195,7 +197,7 @@ $('#theme').onchange=e=>{prefs.theme=e.target.value;savePrefs()};
 $('#cols').onchange=e=>{prefs.cols=+e.target.value;savePrefs()};
 $('#uiscale').onchange=e=>{prefs.scale=e.target.value;savePrefs()};
 function showTab(n){$$('.tab').forEach(x=>x.classList.toggle('on',x.dataset.tab===n));
-  $('#control').hidden=$('#bar').hidden=n!=='control';$('#settings').hidden=n!=='settings';$('#saveTop').style.visibility=n==='settings'?'visible':'hidden'}
+  $('#control').hidden=$('#bar').hidden=n!=='control';$('#settings').hidden=n!=='settings';$('#saveTop').style.visibility=n==='settings'?'visible':'hidden';if(n==='control')requestAnimationFrame(fitAll)}
 $$('.tab').forEach(b=>b.onclick=()=>showTab(b.dataset.tab));
 
 function renderMode(){$('#banner').hidden=live;$('#live').checked=live;const c=$('#modeChip');c.classList.toggle('live',live);c.lastElementChild.textContent=live?'Live':'Dry run'}
@@ -252,7 +254,7 @@ function buildGrid(){
       <div class="row"><div class="tc"><b data-f="tc">--:--:--:--</b><small data-f="free"></small></div>
       <div class="mid"><div class="nm" data-f="nm"></div><div class="st" data-f="st"></div></div>
       <button class="rec" title="Record">●</button><button class="stp" title="Stop">■</button></div>
-      <div class="foot"><span class="pill" data-f="clip"></span><span class="pill ip" data-f="ip"></span></div>`;
+      <div class="foot"><span class="pill clip" data-f="clip"></span><span class="pill ip" data-f="ip"></span></div>`;
     $('[data-f=nm]',el).textContent=d.name;$('[data-f=ip]',el).textContent=d.ip||'no IP';
     $('input',el).checked=sel.has(d.name)&&d.enabled;
     $('input',el).disabled=!d.enabled;
@@ -319,6 +321,14 @@ function tcTick(){
     k.shown=fr;const t=tcText(k,fr);if(k.txt!==t){k.txt=t;k.el.textContent=t}}
   requestAnimationFrame(tcTick)}
 requestAnimationFrame(tcTick);
+// Shrink a line's text just enough to fit its box (never below 9px), instead of cutting it off with "...".
+function fit(el){
+  const w=el.clientWidth,t=el.textContent;if(!w)return;
+  if(el._ft===t&&el._fw===w)return;el._ft=t;el._fw=w;el.style.fontSize='';
+  let fs=parseFloat(getComputedStyle(el).fontSize);
+  while(el.scrollWidth>el.clientWidth&&fs>9){fs-=.5;el.style.fontSize=fs+'px'}}
+const fitAll=()=>$$('.card [data-f=st],.card [data-f=nm]').forEach(e=>{e._fw=0;fit(e)});
+addEventListener('resize',()=>requestAnimationFrame(fitAll));
 const isPlay=t=>{t=String(t||'').toLowerCase();return /forward|play/.test(t)&&!/step|error|pause|\dx/.test(t)};
 function updateCard(n){
   const el=$(`.card[data-n="${CSS.escape(n)}"]`);if(!el)return;
@@ -330,8 +340,9 @@ function updateCard(n){
   f('free').textContent=rl&&fp?rl+' · '+fp:rl||(fp?'free '+fp:'TC');
   f('free').title=on?rateTip(s,fp):'';
   f('st').textContent=!watch?'Disabled':on?pretty(s.state)+(s.simulated?' (sim)':''):'OFFLINE';
-  f('clip').textContent=on&&s.clip?s.clip:'';
-  f('clip').title=!on&&s.error?s.error:'';
+  const clipTxt=on&&s.clip?s.clip:'';
+  f('clip').textContent=clipTxt;
+  f('clip').title=clipTxt?'Current clip: '+clipTxt:(!on&&s.error?s.error:'');
   f('gl').textContent=d.enabled?' GANG':d.monitor?' MONITOR':' OFF';
   el.classList.toggle('recording',on&&/record/i.test(s.state||''));
   el.classList.toggle('playing',on&&isPlay(s.state));
@@ -341,6 +352,7 @@ function updateCard(n){
   const box=$('input',el);
   if(!d.enabled){sel.delete(n);box.checked=false;el.classList.remove('selected');count()}
   box.disabled=!d.enabled;$('.rec',el).disabled=$('.stp',el).disabled=!d.enabled;
+  fit(f('st'));fit(f('nm'));
 }
 function count(){$('#selCount').textContent=`GANG UNITS (${sel.size} selected):`}
 function syncChecks(){$$('.card').forEach(c=>{const d=devs.find(x=>x.name===c.dataset.n),box=$('input',c);box.disabled=!d||!d.enabled;box.checked=!!d&&d.enabled&&sel.has(c.dataset.n);c.classList.toggle('selected',box.checked)});count()}
